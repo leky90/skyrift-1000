@@ -1,0 +1,63 @@
+// Cài đặt và kỷ lục, chỉ lưu trong trình duyệt của người chơi.
+import {                BACKDROPS } from "@/camera/backdrops.js";
+                                                        
+
+/** Vị trí ô camera nhỏ trên màn hình, hoặc ẩn hình nhưng vẫn lái bằng tay. */
+                                                     
+
+                           
+                       
+               
+                  
+                
+                      
+                  
+                         
+                                                                          
+                     
+                    
+                                                      
+                        
+ 
+
+export const DEFAULT_SETTINGS           = { quality: "high", blur: 1, effects: 0.9, music: 0.6, sensitivity: 1, assist: true, cameraView: "right", backdrop: "blur", skeleton: true, practiceSpeed: 0.6 };
+
+const SETTINGS_KEY = "skyrift.settings";
+const BEST_KEY = "skyrift.best";
+
+function read   (key        )           {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null")            ;
+  } catch {
+    return null;
+  }
+}
+
+function write(key        , value         )       {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Chế độ ẩn danh có thể chặn lưu trữ; game vẫn chơi được, chỉ không nhớ cài đặt.
+  }
+}
+
+export function loadSettings()           {
+  const saved = read                   (SETTINGS_KEY) ?? {};
+  const settings = { ...DEFAULT_SETTINGS };
+  for (const key of Object.keys(settings)                      ) {
+    if (typeof saved[key] === typeof settings[key]) Object.assign(settings, { [key]: saved[key] });
+  }
+  if (!["high", "medium", "low"].includes(settings.quality)) settings.quality = "high";
+  if (!["left", "right", "hidden"].includes(settings.cameraView)) settings.cameraView = "right";
+  if (!BACKDROPS.includes(settings.backdrop)) settings.backdrop = DEFAULT_SETTINGS.backdrop;
+  return settings;
+}
+
+export const saveSettings = (settings          )       => write(SETTINGS_KEY, settings);
+
+export function loadBest()                {
+  const best = read        (BEST_KEY);
+  return typeof best === "number" && best > 0 ? best : null;
+}
+
+export const saveBest = (seconds        )       => write(BEST_KEY, seconds);
