@@ -19,6 +19,7 @@ import { YokeMapper,                } from "@/hands/gestures.js";
 import { HandTracker } from "@/hands/tracker.js";
                                                      
 import { Renderer } from "@/render/renderer.js";
+import { ResolutionGovernor } from "@/render/resolution.js";
 import { CameraDock } from "@/ui/camera-dock.js";
 import { INK, Pen } from "@/ui/draw.js";
 import { Fullscreen } from "@/ui/fullscreen.js";
@@ -111,7 +112,7 @@ export class Game {
           lastKnife = 0;
           nextZigzag = 0;
           finishClock = 0;
-          slowFrames = 0;
+                   resolution = new ResolutionGovernor();
           best = loadBest();
           hudAlpha = 0;
           appliedQuality = "";
@@ -490,8 +491,7 @@ export class Game {
     if (initial || this.appliedQuality !== settings.quality) {
       this.appliedQuality = settings.quality;
       this.renderer.setQuality(settings.quality);
-      this.renderer.resolutionScale = 1;
-      this.slowFrames = -90;
+      this.resolution.reset();
     }
     this.stage.blur = settings.blur;
     this.mapper.sensitivity = settings.sensitivity;
@@ -620,14 +620,9 @@ export class Game {
 
   /** Tự giảm độ phân giải khi máy không giữ nổi khoảng 48 khung hình mỗi giây. */
           watchSpeed(elapsed        )       {
-    if (elapsed > 0.25) return;
-    this.fps = damp(this.fps, 1 / elapsed, 2, elapsed);
-    this.slowFrames += elapsed > 1 / 47 ? 1 : -0.6;
-    if (this.slowFrames < 0) this.slowFrames = Math.min(0, this.slowFrames + 0.3);
-    if (this.slowFrames > 70 && this.renderer.resolutionScale > 0.5) {
-      this.renderer.resolutionScale = Math.max(0.5, this.renderer.resolutionScale - 0.13);
-      this.slowFrames = -60;
-    }
+    if (elapsed <= 0.25) this.fps = damp(this.fps, 1 / elapsed, 2, elapsed);
+    this.resolution.sample(elapsed);
+    this.renderer.resolutionScale = this.resolution.scale;
   }
 
   // ---------------------------------------------------------------- Sự kiện, âm thanh

@@ -3,6 +3,7 @@ import { createContext, FRAME_BINDING,          MultisampleTarget, Program, Targ
 import { add, cross, dot, invert, multiply, normalize, orthographic, perspective, scale, sub, translation,            viewRotation } from "@/engine/math.js";
 import {                   PLANET_DIRECTION } from "@/render/environment.js";
 import { createMaterials,                } from "@/render/materials.js";
+import { FAR_SHADOW, FAR_SHADOW_STEP,           lodSpans, NEAR_SHADOW } from "@/render/lod.js";
 import { ParticleSystem, PARTICLE_FLOATS } from "@/render/particles.js";
 import { PLUME_FLOATS, PlumeBatch } from "@/render/plume.js";
 import { ChunkUploader,                                            PROP_ATTRIBUTES, TERRAIN_ATTRIBUTES, pointInstances, uploadFacade, uploadGeometry, uploadInstances, uploadTunnel, uploadWater } from "@/render/world-buffers.js";
@@ -28,7 +29,7 @@ import {                              TUNNEL } from "@/world/track.js";
  
 
 export const QUALITIES                               = {
-  high: { samples: 4, shadowSize: 2048, blurSamples: 14, maxPixels: 2_700_000, textureSize: 1024, reach: 1 },
+  high: { samples: 4, shadowSize: 2048, blurSamples: 14, maxPixels: 2_300_000, textureSize: 1024, reach: 1 },
   medium: { samples: 2, shadowSize: 2048, blurSamples: 10, maxPixels: 1_500_000, textureSize: 1024, reach: 0.75 },
   low: { samples: 0, shadowSize: 1024, blurSamples: 7, maxPixels: 800_000, textureSize: 512, reach: 0.5 },
 };
@@ -90,6 +91,7 @@ const BLOOM_LEVELS = 6;
                
              
              
+           
  
 
 export class Renderer {
@@ -119,6 +121,7 @@ export class Renderer {
           shadowMap              ;
           shadowFramebuffers                     = [];
           cascades            = [];
+          farShadowAt = 0;
           frameIndex = 0;
           targets                 = null;
           rearTargets                 = null;
@@ -208,17 +211,18 @@ export class Renderer {
       const set = scatter.instances.get(name) ;
       if (set.s.length === 0) continue;
       const type = PROPS[name];
-      const geometry = type.geometry();
+      const levels = ([0, 1, 2]         ).map((detail) => type.geometry(detail));
       const instances = uploadInstances(gl, set);
+      const upload = (part                    )                   => (levels[0][part] ? levels.map((level) => uploadGeometry(gl, level[part] , instances)) : null);
       this.props.push({
         name,
-        solid: geometry.solid ? uploadGeometry(gl, geometry.solid, instances) : null,
-        leaves: geometry.leaves ? uploadGeometry(gl, geometry.leaves, instances) : null,
+        solid: upload("solid"),
+        leaves: upload("leaves"),
         instances,
         s: set.s,
         reach: type.reach,
         castsShadow: type.castsShadow,
-        radius: Math.max(geometry.solid?.radius ?? 0, geometry.leaves?.radius ?? 0),
+        radius: Math.max(levels[0].solid?.radius ?? 0, levels[0].leaves?.radius ?? 0),
       });
       if (i % 5 === 0) await progress(0.8 + (i / names.length) * 0.2);
     }
@@ -427,7 +431,7 @@ export class Renderer {
     return texture;
   }
 
-          fitCascade(state            , ahead        , radius        , s0        , s1        )          {
+          fitCascade(state            , ahead        , radius        , span                    )          {
     const { sun } = state.environment;
     const forward = normalize([state.camera.forward[0], 0, state.camera.forward[2]]);
     const helper       = Math.abs(sun[1]) > 0.98 ? [1, 0, 0] : [0, 1, 0];
@@ -440,15 +444,18 @@ export class Renderer {
     const y = dot(center, up);
     center = add(center, add(scale(right, Math.round(x / texel) * texel - x), scale(up, Math.round(y / texel) * texel - y)));
     const view = viewRotation(scale(sun, -1), helper);
-    return { matrix: multiply(orthographic(radius, radius, -900, 700), view), origin: center, s0, s1 };
+    return { matrix: multiply(orthographic(radius, radius, -900, 700), view), origin: center, s0: state.camera.s - span.back, s1: state.camera.s + span.ahead, lod: span.lod };
   }
 
           renderShadows(state            , models                )       {
     const gl = this.gl;
-    const s = state.camera.s;
-    const updateFar = this.frameIndex % 2 === 0 || !this.cascades[1] || state.cut;
-    this.cascades[0] = this.fitCascade(state, 62, 88, s - 70, s + 190);
-    if (updateFar) this.cascades[1] = this.fitCascade(state, 330, 440, s - 160, s + 820);
+    // Tính theo quãng đường thay vì số khung hình, nên màn hình 120 Hz không phải dựng bóng xa nhiều gấp đôi.
+    const updateFar = !this.cascades[1] || state.cut || Math.abs(state.camera.s - this.farShadowAt) > FAR_SHADOW_STEP;
+    this.cascades[0] = this.fitCascade(state, 62, 88, NEAR_SHADOW);
+    if (updateFar) {
+      this.cascades[1] = this.fitCascade(state, 330, 440, FAR_SHADOW);
+      this.farShadowAt = state.camera.s;
+    }
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.6, 3);
     gl.viewport(0, 0, this.quality.shadowSize, this.quality.shadowSize);
@@ -469,9 +476,8 @@ export class Renderer {
         const program = (leaves ? this.programs.depthLeaf : this.programs.depthProp).use().mat4("uLight", cascade.matrix).vec3("uCamera", cascade.origin);
         if (leaves) program.texture("uLeaves", 0, gl.TEXTURE_2D, this.materials.leaves);
         for (const prop of this.props) {
-          const mesh = leaves ? prop.leaves : prop.solid;
-          if (!mesh || !prop.castsShadow) continue;
-          this.drawInstances(prop, mesh, cascade.s0, cascade.s1);
+          const levels = leaves ? prop.leaves : prop.solid;
+          if (levels && prop.castsShadow) this.drawInstances(prop, levels[cascade.lod], cascade.s0, cascade.s1);
         }
       }
       if (layer === 0) {
@@ -565,13 +571,16 @@ export class Renderer {
       if (s > TUNNEL.start && s < TUNNEL.end - 700) far = Math.min(far, TUNNEL.end + 10);
       return [s - 45, far];
     };
+    const draw = (prop         , levels           )       => {
+      for (const { lod, s0, s1 } of lodSpans(s, ...range(prop))) this.drawInstances(prop, levels[lod], s0, s1);
+    };
     this.bindLit(this.programs.prop);
-    for (const prop of this.props) if (prop.solid) this.drawInstances(prop, prop.solid, ...range(prop));
+    for (const prop of this.props) if (prop.solid) draw(prop, prop.solid);
     const foliage = this.bindLit(this.programs.foliage);
     foliage.texture("uLeaves", 3, gl.TEXTURE_2D, this.materials.leaves);
     if (this.quality.samples > 0) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     gl.colorMask(true, true, true, false);
-    for (const prop of this.props) if (prop.leaves) this.drawInstances(prop, prop.leaves, ...range(prop));
+    for (const prop of this.props) if (prop.leaves) draw(prop, prop.leaves);
     gl.colorMask(true, true, true, true);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   }
@@ -692,7 +701,9 @@ export class Renderer {
     this.targets?.dispose();
     canvas.width = width;
     canvas.height = height;
-    this.targets = new Targets(this.gl, width, height, this.quality.samples);
+    // Màn hình Retina có điểm ảnh rất nhỏ, nên khử răng cưa 2 lần đã mịn như 4 lần ở màn hình thường.
+    const samples = ratio >= 1.5 ? Math.min(2, this.quality.samples) : this.quality.samples;
+    this.targets = new Targets(this.gl, width, height, samples);
     return this.targets;
   }
 }

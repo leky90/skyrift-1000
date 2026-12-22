@@ -6,11 +6,15 @@ uniform sampler2DArray uAlbedo;
 uniform sampler2DArray uDetail;
 `;
 
+/**
+ * Đọc bề mặt theo ba hướng chiếu. Độ dốc (gx, gy) được tính sẵn từ ngoài, nhờ vậy lớp nào không góp vào hình
+ * thì bỏ qua được bằng if mà mipmap vẫn đúng. Đây là phần tốn GPU nhất của cả cảnh, nên mỗi lần đọc thừa đều đáng bỏ.
+ */
 const TRIPLANAR = `
 struct Tex { vec3 c; float rough; vec3 dn; float h; float ao; };
-Tex planar(vec2 uv, float layer, vec3 ax, vec3 ay) {
-  vec4 a = texture(uAlbedo, vec3(uv, layer));
-  vec4 d = texture(uDetail, vec3(uv, layer));
+Tex planar(vec2 uv, vec2 gx, vec2 gy, float layer, vec3 ax, vec3 ay) {
+  vec4 a = textureGrad(uAlbedo, vec3(uv, layer), gx, gy);
+  vec4 d = textureGrad(uDetail, vec3(uv, layer), gx, gy);
   vec2 t = d.xy * 2.0 - 1.0;
   Tex o; o.c = a.rgb * a.rgb; o.rough = a.a; o.dn = ax * t.x + ay * t.y; o.h = d.z; o.ao = d.w;
   return o;
@@ -19,17 +23,15 @@ Tex blendTex(Tex a, Tex b, float k) {
   Tex o; o.c = mix(a.c, b.c, k); o.rough = mix(a.rough, b.rough, k); o.dn = mix(a.dn, b.dn, k); o.h = mix(a.h, b.h, k); o.ao = mix(a.ao, b.ao, k);
   return o;
 }
-Tex triplanar(vec3 p, vec3 n, float layer) {
+void addTex(inout Tex o, Tex t, float w) { o.c += t.c * w; o.rough += t.rough * w; o.dn += t.dn * w; o.h += t.h * w; o.ao += t.ao * w; }
+Tex triplanar(vec3 p, vec3 gx, vec3 gy, vec3 n, float layer) {
   vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z;
-  Tex x = planar(p.zy, layer, vec3(0, 0, 1), vec3(0, 1, 0));
-  Tex y = planar(p.xz, layer, vec3(1, 0, 0), vec3(0, 0, 1));
-  Tex z = planar(p.xy, layer, vec3(1, 0, 0), vec3(0, 1, 0));
-  Tex o;
-  o.c = x.c * w.x + y.c * w.y + z.c * w.z;
-  o.rough = x.rough * w.x + y.rough * w.y + z.rough * w.z;
-  o.dn = x.dn * w.x + y.dn * w.y + z.dn * w.z;
-  o.h = x.h * w.x + y.h * w.y + z.h * w.z;
-  o.ao = x.ao * w.x + y.ao * w.y + z.ao * w.z;
+  // Hướng nào góp chưa tới 5% thì mắt không nhận ra, nên bỏ hẳn và chia lại phần còn lại.
+  w = max(w - 0.05, 0.0); w /= w.x + w.y + w.z;
+  Tex o = Tex(vec3(0.0), 0.0, vec3(0.0), 0.0, 0.0);
+  if (w.x > 0.0) addTex(o, planar(p.zy, gx.zy, gy.zy, layer, vec3(0, 0, 1), vec3(0, 1, 0)), w.x);
+  if (w.y > 0.0) addTex(o, planar(p.xz, gx.xz, gy.xz, layer, vec3(1, 0, 0), vec3(0, 0, 1)), w.y);
+  if (w.z > 0.0) addTex(o, planar(p.xy, gx.xy, gy.xy, layer, vec3(1, 0, 0), vec3(0, 1, 0)), w.z);
   return o;
 }
 `;
@@ -61,38 +63,52 @@ void main() {
   float canyon = max(0.0, 1.0 - jungle - dusk - rift);
   float dist = length(vRel);
 
-  // Đá: hai tỉ lệ trộn nhau để không lộ vết lặp.
-  Tex rock = triplanar(vLocal / 16.0, n0, 0.0);
-  Tex rockBig = triplanar(vLocal / 64.0, n0, 0.0);
-  rock.c = mix(rock.c, rockBig.c, 0.45);
-  rock.dn = rock.dn * 0.85 + rockBig.dn * 0.9;
+  vec3 gx = dFdx(vLocal), gy = dFdy(vLocal);
   float macro = vnoise3(wpos * 0.011);
-  float strata = vnoise(vec2(wpos.y * 0.16 + macro * 5.0, 3.0)) * 0.65 + vnoise(vec2(wpos.y * 0.55 + macro * 9.0, 8.0)) * 0.35;
-  vec3 canyonRock = mix(vec3(0.60, 0.235, 0.105), vec3(0.98, 0.56, 0.31), strata);
-  canyonRock = mix(canyonRock, vec3(1.02, 0.80, 0.58), smoothstep(0.72, 0.82, strata) * 0.65);
-  vec3 jungleRock = mix(vec3(0.27, 0.27, 0.22), vec3(0.43, 0.42, 0.34), strata);
-  vec3 duskRock = mix(vec3(0.42, 0.21, 0.155), vec3(0.72, 0.43, 0.32), strata);
-  vec3 riftRock = mix(vec3(0.17, 0.15, 0.20), vec3(0.44, 0.34, 0.37), strata);
-  rock.c *= (canyonRock * canyon + jungleRock * jungle + duskRock * dusk + riftRock * rift) * 1.45;
-  // Vệt nước chảy sẫm màu trên vách.
-  float streak = smoothstep(0.52, 0.80, vnoise(vec2(vTrack.x * 0.35, wpos.y * 0.018))) * (1.0 - sat(n0.y * 1.6));
-  rock.c *= 1.0 - streak * 0.42;
 
-  // Nền đất nằm ngang.
-  vec2 guv = vLocal.xz;
-  Tex sand = blendTex(planar(guv / 8.0, 1.0, vec3(1, 0, 0), vec3(0, 0, 1)), planar(guv.yx / 32.0, 1.0, vec3(0, 0, 1), vec3(1, 0, 0)), 0.42);
-  vec3 sandTint = vec3(1.02, 0.62, 0.36) * canyon + vec3(0.60, 0.41, 0.31) * dusk + vec3(0.36, 0.25, 0.32) * rift + vec3(0.5, 0.42, 0.28) * jungle;
-  sand.c *= sandTint * (0.82 + 0.36 * macro);
-  Tex ground = sand;
-  if (jungle > 0.01) {
-    Tex moss = blendTex(planar(guv / 8.0, 2.0, vec3(1, 0, 0), vec3(0, 0, 1)), planar(guv.yx / 32.0, 2.0, vec3(0, 0, 1), vec3(1, 0, 0)), 0.4);
-    Tex mud = planar(guv / 8.0, 3.0, vec3(1, 0, 0), vec3(0, 0, 1));
-    float wet = smoothstep(1.7, 0.2, wpos.y - vTrack.y + (moss.h - 0.5) * 1.6);
-    mud.c *= mix(1.0, 0.5, wet); mud.rough = mix(mud.rough, 0.16, wet);
-    Tex soil = blendTex(moss, mud, max(wet, smoothstep(0.62, 0.78, macro) * 0.6));
-    ground = blendTex(sand, soil, smoothstep(0.15, 0.7, jungle));
+  // Vách dốc chỉ có đá, mặt bằng chỉ có đất. Chỉ dải chuyển tiếp ở giữa mới cần đọc cả hai.
+  Tex rock = Tex(vec3(0.0), 0.0, vec3(0.0), 0.5, 1.0);
+  if (n0.y < 0.98) {
+    // Đá: hai tỉ lệ trộn nhau để không lộ vết lặp.
+    rock = triplanar(vLocal / 16.0, gx / 16.0, gy / 16.0, n0, 0.0);
+    Tex rockBig = triplanar(vLocal / 64.0, gx / 64.0, gy / 64.0, n0, 0.0);
+    rock.c = mix(rock.c, rockBig.c, 0.45);
+    rock.dn = rock.dn * 0.85 + rockBig.dn * 0.9;
+    float strata = vnoise(vec2(wpos.y * 0.16 + macro * 5.0, 3.0)) * 0.65 + vnoise(vec2(wpos.y * 0.55 + macro * 9.0, 8.0)) * 0.35;
+    vec3 canyonRock = mix(vec3(0.60, 0.235, 0.105), vec3(0.98, 0.56, 0.31), strata);
+    canyonRock = mix(canyonRock, vec3(1.02, 0.80, 0.58), smoothstep(0.72, 0.82, strata) * 0.65);
+    vec3 jungleRock = mix(vec3(0.27, 0.27, 0.22), vec3(0.43, 0.42, 0.34), strata);
+    vec3 duskRock = mix(vec3(0.42, 0.21, 0.155), vec3(0.72, 0.43, 0.32), strata);
+    vec3 riftRock = mix(vec3(0.17, 0.15, 0.20), vec3(0.44, 0.34, 0.37), strata);
+    rock.c *= (canyonRock * canyon + jungleRock * jungle + duskRock * dusk + riftRock * rift) * 1.45;
+    // Vệt nước chảy sẫm màu trên vách.
+    float streak = smoothstep(0.52, 0.80, vnoise(vec2(vTrack.x * 0.35, wpos.y * 0.018))) * (1.0 - sat(n0.y * 1.6));
+    rock.c *= 1.0 - streak * 0.42;
   }
   float flatness = smoothstep(0.62, 0.86, n0.y + (rock.h - 0.5) * 0.35);
+
+  // Nền đất nằm ngang.
+  Tex ground = rock;
+  if (flatness > 0.0) {
+    vec2 guv = vLocal.xz, dx = gx.xz, dy = gy.xz;
+    float wild = smoothstep(0.15, 0.7, jungle);
+    if (wild < 1.0) {
+      ground = blendTex(planar(guv / 8.0, dx / 8.0, dy / 8.0, 1.0, vec3(1, 0, 0), vec3(0, 0, 1)), planar(guv.yx / 32.0, dx.yx / 32.0, dy.yx / 32.0, 1.0, vec3(0, 0, 1), vec3(1, 0, 0)), 0.42);
+      vec3 sandTint = vec3(1.02, 0.62, 0.36) * canyon + vec3(0.60, 0.41, 0.31) * dusk + vec3(0.36, 0.25, 0.32) * rift + vec3(0.5, 0.42, 0.28) * jungle;
+      ground.c *= sandTint * (0.82 + 0.36 * macro);
+    }
+    if (wild > 0.0) {
+      Tex soil = blendTex(planar(guv / 8.0, dx / 8.0, dy / 8.0, 2.0, vec3(1, 0, 0), vec3(0, 0, 1)), planar(guv.yx / 32.0, dx.yx / 32.0, dy.yx / 32.0, 2.0, vec3(0, 0, 1), vec3(1, 0, 0)), 0.4);
+      float wet = smoothstep(1.7, 0.2, wpos.y - vTrack.y + (soil.h - 0.5) * 1.6);
+      float muddy = max(wet, smoothstep(0.62, 0.78, macro) * 0.6);
+      if (muddy > 0.0) {
+        Tex mud = planar(guv / 8.0, dx / 8.0, dy / 8.0, 3.0, vec3(1, 0, 0), vec3(0, 0, 1));
+        mud.c *= mix(1.0, 0.5, wet); mud.rough = mix(mud.rough, 0.16, wet);
+        soil = blendTex(soil, mud, muddy);
+      }
+      ground = blendTex(ground, soil, wild);
+    }
+  }
   Tex m = blendTex(rock, ground, flatness);
   // Rêu phủ mặt trên của đá trong rừng.
   float moss = jungle * smoothstep(0.18, 0.75, n0.y + (macro - 0.5) * 0.9);
@@ -152,7 +168,7 @@ void main() {
   float layer = vSurface.x;
   float isRock = step(layer, 0.5);
   float tile = layer > 5.5 && layer < 6.5 ? 5.0 : layer > 3.5 && layer < 5.5 ? 7.0 : 11.0;
-  Tex m = triplanar(vObj / tile, normalize(vObjN), layer);
+  Tex m = triplanar(vObj / tile, dFdx(vObj) / tile, dFdy(vObj) / tile, normalize(vObjN), layer);
   vec3 wpos = vRel + uCam.xyz;
   vec3 dn = normalize(vRot * m.dn + vec3(1e-5)) * length(m.dn);
   Surf surf;
@@ -372,13 +388,16 @@ void main() {
   vec3 sky = skyBase(r);
   vec3 wall = uFog.rgb * 0.45 + vec3(0.02, 0.04, 0.012);
   vec3 refl = mix(wall, sky, smoothstep(0.22, 0.62, r.y));
+  float fr = 0.025 + 0.975 * pow(1.0 - sat(dot(n, v)), 5.0);
   float stepLen = max(dist * 0.05, 1.2);
   vec3 p = vRel;
   float jitter = hash12(gl_FragCoord.xy);
   p += r * stepLen * jitter;
-  for (int i = 0; i < 26; i++) {
+  // Nhìn gần như thẳng xuống thì mặt nước hầu như không phản chiếu, nên không cần dò tia.
+  int steps = fr > 0.045 ? 18 : 0;
+  for (int i = 0; i < steps; i++) {
     p += r * stepLen;
-    stepLen *= 1.16;
+    stepLen *= 1.26;
     vec4 c = uVP * vec4(p, 1.0);
     if (c.w <= 0.0) break;
     vec3 s = c.xyz / c.w * 0.5 + 0.5;
@@ -393,7 +412,6 @@ void main() {
       }
     }
   }
-  float fr = 0.025 + 0.975 * pow(1.0 - sat(dot(n, v)), 5.0);
   float shadow = sunShadow(vRel, vec3(0, 1, 0));
   vec3 hv = normalize(v + uSun.xyz);
   vec3 c = mix(under, refl, fr) + uSunColor.rgb * pow(sat(dot(n, hv)), 340.0) * 0.8 * shadow;

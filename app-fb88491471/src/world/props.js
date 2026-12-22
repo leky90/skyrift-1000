@@ -6,12 +6,15 @@ import { tunnelPoint } from "@/world/terrain.js";
 
 const TAU = Math.PI * 2;
 
+/** Số đoạn chia của lưới ở từng mức chi tiết. Mức 0 giữ nguyên, hai mức sau thưa dần. */
+const coarse = (count        , detail        , least = 3)         => (detail === 0 ? count : Math.max(least, Math.round(count / (detail === 1 ? 2 : 4))));
+
                                
                    
                     
  
 
-function rock(seed        , jag        )           {
+function rock(seed        , jag        , detail        )           {
   const m = new MeshBuilder().paint({ layer: LAYER.rock, rough: 0.9 });
   m.blob([0, 0, 0], (d) => {
     const broad = noise3(d[0] * 1.3 + seed, d[1] * 1.3, d[2] * 1.3) * 0.32;
@@ -23,36 +26,40 @@ function rock(seed        , jag        )           {
       if (facing > 0) cut = Math.min(cut, (0.66 + 0.1 * Math.abs(noise3(i, seed, 4))) / facing);
     }
     return Math.min(1, cut) * (1 + broad) + fbm3(d[0] * 3 + seed, d[1] * 3, d[2] * 3, 4) * jag;
-  }, 18);
+  }, coarse(18, detail, 5));
   return m.build();
 }
 
 /** Trụ đá cao 1 đơn vị, bán kính 1 đơn vị; phóng theo từng trục khi đặt. */
-function spire(seed        )           {
+function spire(seed        , detail        )           {
   const m = new MeshBuilder().paint({ layer: LAYER.rock, rough: 0.9 });
-  const rows = 40;
-  const path         = Array.from({ length: rows + 1 }, (_, i) => [noise3(i / 14, seed, 1) * 0.25, (i / rows) * 10 - 0.6, noise3(i / 14, seed, 7) * 0.25]);
+  const rows = coarse(40, detail);
+  const path         = Array.from({ length: rows + 1 }, (_, i) => {
+    const t = i / rows;
+    return [noise3((t * 40) / 14, seed, 1) * 0.25, t * 10 - 0.6, noise3((t * 40) / 14, seed, 7) * 0.25];
+  });
   m.tube(path, (t, a) => {
     const taper = lerp(1.18, 0.55, t ** 0.8) * (t > 0.94 ? 1 - (t - 0.94) * 9 : 1);
     const beds = Math.sin(t * 60 + noise3(a, seed, t * 4) * 2) * 0.05;
     return Math.max(0.05, taper * (0.86 + beds + fbm3(Math.cos(a) * 1.4 + seed, t * 7, Math.sin(a) * 1.4, 4) * 0.55));
-  }, 26);
+  }, coarse(26, detail));
   return m.build();
 }
 
 /** Cổng đá tự nhiên bắc ngang hẻm núi, chân cách tâm 1 đơn vị. */
-function rockArch(seed        )           {
+function rockArch(seed        , detail        )           {
   const m = new MeshBuilder().paint({ layer: LAYER.rock, rough: 0.9 });
-  const rows = 64;
+  const rows = coarse(64, detail);
   const path         = Array.from({ length: rows + 1 }, (_, i) => {
-    const a = Math.PI * (1.08 - 1.16 * (i / rows));
-    return [Math.cos(a) * 41, Math.sin(a) * 33 + 2 + noise3(i / 11, seed, 3) * 4, noise3(i / 13, seed, 9) * 7];
+    const t = i / rows;
+    const a = Math.PI * (1.08 - 1.16 * t);
+    return [Math.cos(a) * 41, Math.sin(a) * 33 + 2 + noise3((t * 64) / 11, seed, 3) * 4, noise3((t * 64) / 13, seed, 9) * 7];
   });
   m.tube(path, (t, a) => {
     const legs = Math.abs(t - 0.5) * 2;
     const base = lerp(5.2, 12.5, legs ** 2.2);
     return base * (0.8 + ridged3(Math.cos(a) * 0.9 + seed, t * 9, Math.sin(a) * 0.9, 3) * 0.3 + fbm3(Math.cos(a) * 2 + seed, t * 16, Math.sin(a) * 2, 4) * 0.55);
-  }, 30);
+  }, coarse(30, detail));
   return m.build();
 }
 
@@ -60,11 +67,11 @@ function rockArch(seed        )           {
  * Vách đá đứng cao 44 m, kích thước thật tính bằng mét. Mặt đá chỉ lõm vào trong so với hộp va chạm,
  * nên khe hẹp giữa hai vách luôn thoáng đúng như vùng va chạm.
  */
-function rockSlab(seed        , halfX        , halfZ        )           {
+function rockSlab(seed        , halfX        , halfZ        , detail        )           {
   const m = new MeshBuilder().paint({ layer: LAYER.rock, rough: 0.9 });
   const height = 44;
-  const sides = 56;
-  const rows = 34;
+  const sides = coarse(56, detail);
+  const rows = coarse(34, detail);
   m.grid(sides, rows, true, (i, j) => {
     const a = -(i / sides) * TAU;
     const t = j / rows;
@@ -79,7 +86,7 @@ function rockSlab(seed        , halfX        , halfZ        )           {
     const dent = Math.min(halfX * 0.92, 0.08 + beds + rough + top);
     const peak = height * (0.9 + 0.1 * noise3(x / 6, seed * 3, z / 6));
     return [x - Math.sign(x) * Math.min(Math.abs(x), dent), t * peak, z - Math.sign(z) * Math.min(Math.abs(z), dent * 1.2)];
-  }, (_, j) => lerp(0.5, 1, Math.min(1, j / 14)));
+  }, (_, j) => lerp(0.5, 1, Math.min(1, ((j / rows) * 34) / 14)));
   return m.build();
 }
 
@@ -109,44 +116,53 @@ function crystal(seed        )           {
 // ---------------------------------------------------------------- Rừng
 
 /** Tán lá là nhiều cụm thẻ hình lá; pháp tuyến toả từ tâm cụm để tán trông tròn và mềm. */
-function foliageCluster(m             , center      , radius        , cards        , cell        , random              , flatten = 0.75)       {
+function foliageCluster(m             , center      , radius        , cards        , cell        , random              , detail        , flatten = 0.75)       {
+  // Ở xa thì giữ lại một phần số thẻ và phóng to lên, để tổng diện tích lá không đổi.
+  const every = [1, 2, cards < 14 ? 3 : 4][detail];
+  const grow = Math.sqrt(cards / Math.ceil(cards / every));
   for (let i = 0; i < cards; i++) {
     const a = random() * TAU;
     const y = random() * 2 - 1;
     const k = Math.sqrt(1 - y * y);
     const reach = radius * (0.35 + random() * 0.6);
-    const p       = [center[0] + Math.cos(a) * k * reach, center[1] + y * reach * flatten, center[2] + Math.sin(a) * k * reach];
-    const size = radius * (0.5 + random() * 0.32);
+    // Thẻ to hơn thì đặt lùi vào trong một chút để tán không phình ra.
+    const inset = reach * (1 - (grow - 1) * 0.6);
+    const p       = [center[0] + Math.cos(a) * k * inset, center[1] + y * inset * flatten, center[2] + Math.sin(a) * k * inset];
+    const size = radius * (0.5 + random() * 0.32) * grow;
     const yaw = random() * TAU;
     const tilt = (random() - 0.5) * 1.5;
     const right       = [Math.cos(yaw) * size, Math.sin(tilt) * size * 0.35, Math.sin(yaw) * size];
     const up       = [-Math.sin(yaw) * Math.sin(tilt) * size, Math.cos(tilt) * size, Math.cos(yaw) * Math.sin(tilt) * size];
     const tone = 0.62 + random() * 0.6;
+    if (i % every !== 0) continue;
     m.paint({ color: [Math.min(1, 0.72 * tone), Math.min(1, 0.86 * tone), Math.min(1, 0.6 * tone)], sway: 0.4 });
     const depth = Math.min(1, reach / radius);
     m.card(p, right, up, (q) => normalize([q[0] - center[0], (q[1] - center[1]) * 1.2 + radius * 0.35, q[2] - center[2]]), cell, 0.32 + 0.4 * depth + 0.28 * (y * 0.5 + 0.5));
   }
 }
 
-function trunk(m             , height        , radius        , lean        , seed        , flare        )         {
+function trunk(m             , height        , radius        , lean        , seed        , flare        , detail        )         {
   const rows = 13;
   const path         = Array.from({ length: rows + 1 }, (_, i) => {
     const t = i / rows;
     return [Math.sin(t * 2.2 + seed) * lean * t, t * height - 1.2, Math.cos(t * 1.7 + seed) * lean * t];
   });
   m.paint({ color: [1, 0.96, 0.88], layer: LAYER.bark, rough: 0.95, metal: 0, glow: 0, sway: 0 });
-  m.tube(path, (t, a) => {
+  // Lưới thưa hơn ở xa, nhưng vẫn trả về đủ 14 điểm để cành mọc đúng chỗ cũ.
+  const rings = [13, 5, 2][detail];
+  const spine = Array.from({ length: rings + 1 }, (_, i) => path[Math.round((i / rings) * rows)]);
+  m.tube(spine, (t, a) => {
     const roots = Math.exp(-t * 14) * flare * (0.55 + 0.75 * Math.pow(Math.abs(Math.cos(a * 2.5 + seed)), 1.5));
     return radius * (lerp(1, 0.42, t) + roots + noise3(Math.cos(a) * 2, t * 8 + seed, Math.sin(a) * 2) * 0.13);
-  }, 12, false);
+  }, [12, 6, 4][detail], false);
   return path;
 }
 
-function tree(seed        , height        , spread        )               {
+function tree(seed        , height        , spread        , detail        )               {
   const random = createRandom(seed);
   const wood = new MeshBuilder();
   const leaves = new MeshBuilder();
-  const path = trunk(wood, height, 0.62, 2.4, seed, 1.5);
+  const path = trunk(wood, height, 0.62, 2.4, seed, 1.5, detail);
   const top = path.at(-1) ;
   const limbs = 8;
   for (let i = 0; i < limbs; i++) {
@@ -156,25 +172,25 @@ function tree(seed        , height        , spread        )               {
     const long = spread * (0.65 + random() * 0.5) * (1.15 - t * 0.5);
     const to       = [from[0] + Math.cos(a) * long, from[1] + long * (0.32 + random() * 0.3), from[2] + Math.sin(a) * long];
     const bend       = [lerp(from[0], to[0], 0.5), lerp(from[1], to[1], 0.32), lerp(from[2], to[2], 0.5)];
-    wood.tube([from, bend, to], (k) => lerp(0.24, 0.07, k), 7, false);
-    foliageCluster(leaves, to, spread * (0.44 + random() * 0.16), 15, random() < 0.7 ? 0 : 3, random);
+    if (detail < 2) wood.tube([from, bend, to], (k) => lerp(0.24, 0.07, k), detail === 0 ? 7 : 3, false);
+    foliageCluster(leaves, to, spread * (0.44 + random() * 0.16), 15, random() < 0.7 ? 0 : 3, random, detail);
   }
-  foliageCluster(leaves, [top[0], top[1] + 0.6, top[2]], spread * 0.62, 22, 0, random);
+  foliageCluster(leaves, [top[0], top[1] + 0.6, top[2]], spread * 0.62, 22, 0, random, detail);
   return { solid: wood.build(), leaves: leaves.build() };
 }
 
 /** Cây khổng lồ có bạnh rễ, vừa làm cảnh vừa làm chướng ngại vật. Bán kính thân bằng 1 đơn vị. */
-function giantTree(seed        )               {
+function giantTree(seed        , detail        )               {
   const random = createRandom(seed);
   const wood = new MeshBuilder();
   const leaves = new MeshBuilder();
-  const path = trunk(wood, 15, 0.88, 0.5, seed, 0.55);
+  const path = trunk(wood, 15, 0.88, 0.5, seed, 0.55, detail);
   for (let i = 0; i < 5; i++) {
     const a = i * 1.3 + random();
     const from = path[7 + (i % 3) * 2];
     const to       = [from[0] + Math.cos(a) * 4.6, from[1] + 1.6 + random() * 1.4, from[2] + Math.sin(a) * 4.6];
-    wood.tube([from, [lerp(from[0], to[0], 0.5), from[1] + 0.4, lerp(from[2], to[2], 0.5)], to], (k) => lerp(0.3, 0.09, k), 8, false);
-    foliageCluster(leaves, to, 2.5, 16, 0, random, 0.55);
+    wood.tube([from, [lerp(from[0], to[0], 0.5), from[1] + 0.4, lerp(from[2], to[2], 0.5)], to], (k) => lerp(0.3, 0.09, k), [8, 4, 3][detail], false);
+    foliageCluster(leaves, to, 2.5, 16, 0, random, detail, 0.55);
     // Dây leo rủ xuống từ cành.
     leaves.paint({ color: [0.6, 0.72, 0.5], sway: 0.6 });
     const hang = 1.3 + random();
@@ -201,15 +217,15 @@ function fern(seed        )               {
 }
 
 /** Bụi rậm lớn lấp khoảng trống dưới tán cây. */
-function thicket(seed        )               {
+function thicket(seed        , detail        )               {
   const random = createRandom(seed);
   const m = new MeshBuilder();
-  for (let i = 0; i < 4; i++) foliageCluster(m, [(random() - 0.5) * 3.4, 0.9 + random() * 1.1, (random() - 0.5) * 3.4], 1.7 + random() * 0.6, 12, i % 2 === 0 ? 0 : 3, random, 0.8);
+  for (let i = 0; i < 4; i++) foliageCluster(m, [(random() - 0.5) * 3.4, 0.9 + random() * 1.1, (random() - 0.5) * 3.4], 1.7 + random() * 0.6, 12, i % 2 === 0 ? 0 : 3, random, detail, 0.8);
   return { leaves: m.build() };
 }
 
 /** Rễ cây bện thành vòm qua sông. */
-function rootArch(seed        )               {
+function rootArch(seed        , detail        )               {
   const random = createRandom(seed);
   const wood = new MeshBuilder().paint({ color: [1, 0.95, 0.86], layer: LAYER.bark, rough: 0.95 });
   const leaves = new MeshBuilder();
@@ -219,10 +235,11 @@ function rootArch(seed        )               {
       const a = Math.PI * (1.06 - 1.12 * (i / 40));
       return [Math.cos(a) * 34 + Math.cos(i * 0.5 + phase) * 1.6, Math.sin(a) * 27 + Math.sin(i * 0.5 + phase) * 1.7 - 1, Math.sin(i * 0.42 + phase) * 2.4];
     });
-    wood.tube(path, (t, a) => lerp(1.05, 2.3, Math.abs(t - 0.5) * 2) * (0.85 + noise3(Math.cos(a), t * 24 + strand * 9, Math.sin(a)) * 0.4), 11, false);
+    const step = [1, 2, 4][detail];
+    wood.tube(path.filter((_, i) => i % step === 0), (t, a) => lerp(1.05, 2.3, Math.abs(t - 0.5) * 2) * (0.85 + noise3(Math.cos(a), t * 24 + strand * 9, Math.sin(a)) * 0.4), coarse(11, detail), false);
     for (let i = 4; i < 38; i += 3) {
       const p = path[i];
-      foliageCluster(leaves, [p[0], p[1] + 1.2, p[2]], 2.6, 6, 0, random, 0.6);
+      foliageCluster(leaves, [p[0], p[1] + 1.2, p[2]], 2.6, 6, 0, random, detail, 0.6);
       if (random() < 0.6) {
         leaves.paint({ color: [0.6, 0.72, 0.48], sway: 0.8 });
         const hang = 2 + random() * 2.6;
@@ -233,17 +250,18 @@ function rootArch(seed        )               {
   return { solid: wood.build(), leaves: leaves.build() };
 }
 
-function fallenLog()               {
+function fallenLog(detail        )               {
   const wood = new MeshBuilder().paint({ color: [1, 0.95, 0.85], layer: LAYER.bark, rough: 0.95 });
   const leaves = new MeshBuilder();
   const random = createRandom(12);
   const path         = Array.from({ length: 25 }, (_, i) => [(i / 24 - 0.5) * 84, Math.sin(i * 0.4) * 0.35, Math.cos(i * 0.31) * 0.4]);
-  wood.tube(path, (t, a) => 1.75 * (0.9 + noise3(Math.cos(a) * 1.5, t * 30, Math.sin(a) * 1.5) * 0.25), 16);
+  const step = [1, 2, 4][detail];
+  wood.tube(path.filter((_, i) => i % step === 0), (t, a) => 1.75 * (0.9 + noise3(Math.cos(a) * 1.5, t * 30, Math.sin(a) * 1.5) * 0.25), coarse(16, detail));
   for (let i = 1; i < 24; i++) {
     leaves.paint({ color: [0.6, 0.72, 0.45], sway: 0.7 });
     const hang = 0.8 + random() * 1.2;
     leaves.card([path[i][0], -1.2 - hang * 0.7, path[i][2]], [1.5, 0, 0], [0, hang, 0], () => [0, 0.5, 0.86], 2, 0.7);
-    foliageCluster(leaves, [path[i][0], 1.7, 0], 1.3, 4, 0, random, 0.5);
+    foliageCluster(leaves, [path[i][0], 1.7, 0], 1.3, 4, 0, random, detail, 0.5);
   }
   return { solid: wood.build(), leaves: leaves.build() };
 }
@@ -499,37 +517,38 @@ function portal()           {
                                                               
 
                            
-                               
+                                                                                                                
+                                             
                                                    
                 
                        
  
 
-const solid = (build                ) => ()               => ({ solid: build() });
+const solid = (build                              ) => (detail        )               => ({ solid: build(detail) });
 
 export const PROPS                             = {
-  rockA: { geometry: solid(() => rock(1.7, 0.16)), reach: 900, castsShadow: true },
-  rockB: { geometry: solid(() => rock(8.3, 0.24)), reach: 900, castsShadow: true },
-  rockC: { geometry: solid(() => rock(15.1, 0.12)), reach: 900, castsShadow: true },
-  spireA: { geometry: solid(() => spire(2.2)), reach: 2400, castsShadow: true },
-  spireB: { geometry: solid(() => spire(11.6)), reach: 2400, castsShadow: true },
-  archA: { geometry: solid(() => rockArch(3.4)), reach: 2600, castsShadow: true },
-  archB: { geometry: solid(() => rockArch(21.8)), reach: 2600, castsShadow: true },
+  rockA: { geometry: solid((d) => rock(1.7, 0.16, d)), reach: 900, castsShadow: true },
+  rockB: { geometry: solid((d) => rock(8.3, 0.24, d)), reach: 900, castsShadow: true },
+  rockC: { geometry: solid((d) => rock(15.1, 0.12, d)), reach: 900, castsShadow: true },
+  spireA: { geometry: solid((d) => spire(2.2, d)), reach: 2400, castsShadow: true },
+  spireB: { geometry: solid((d) => spire(11.6, d)), reach: 2400, castsShadow: true },
+  archA: { geometry: solid((d) => rockArch(3.4, d)), reach: 2600, castsShadow: true },
+  archB: { geometry: solid((d) => rockArch(21.8, d)), reach: 2600, castsShadow: true },
   crystalA: { geometry: solid(() => crystal(5)), reach: 1500, castsShadow: true },
   crystalB: { geometry: solid(() => crystal(19)), reach: 1500, castsShadow: true },
-  treeA: { geometry: () => tree(3, 21, 6.4), reach: 1000, castsShadow: true },
-  treeB: { geometry: () => tree(14, 26, 7.2), reach: 1000, castsShadow: true },
-  treeC: { geometry: () => tree(29, 16, 5.6), reach: 1000, castsShadow: true },
-  giantA: { geometry: () => giantTree(7), reach: 1100, castsShadow: true },
-  giantB: { geometry: () => giantTree(23), reach: 1100, castsShadow: true },
+  treeA: { geometry: (d) => tree(3, 21, 6.4, d), reach: 1000, castsShadow: true },
+  treeB: { geometry: (d) => tree(14, 26, 7.2, d), reach: 1000, castsShadow: true },
+  treeC: { geometry: (d) => tree(29, 16, 5.6, d), reach: 1000, castsShadow: true },
+  giantA: { geometry: (d) => giantTree(7, d), reach: 1100, castsShadow: true },
+  giantB: { geometry: (d) => giantTree(23, d), reach: 1100, castsShadow: true },
   fern: { geometry: () => fern(4), reach: 240, castsShadow: false },
-  thicket: { geometry: () => thicket(9), reach: 620, castsShadow: true },
-  rootArch: { geometry: () => rootArch(31), reach: 1300, castsShadow: true },
+  thicket: { geometry: (d) => thicket(9, d), reach: 620, castsShadow: true },
+  rootArch: { geometry: (d) => rootArch(31, d), reach: 1300, castsShadow: true },
   log: { geometry: fallenLog, reach: 1200, castsShadow: true },
-  finA: { geometry: solid(() => rockSlab(2.7, 3.5, 9)), reach: 2200, castsShadow: true },
-  finB: { geometry: solid(() => rockSlab(13.9, 3.5, 9)), reach: 2200, castsShadow: true },
-  cliffA: { geometry: solid(() => rockSlab(6.1, 10, 9)), reach: 2400, castsShadow: true },
-  cliffB: { geometry: solid(() => rockSlab(27.3, 10, 9)), reach: 2400, castsShadow: true },
+  finA: { geometry: solid((d) => rockSlab(2.7, 3.5, 9, d)), reach: 2200, castsShadow: true },
+  finB: { geometry: solid((d) => rockSlab(13.9, 3.5, 9, d)), reach: 2200, castsShadow: true },
+  cliffA: { geometry: solid((d) => rockSlab(6.1, 10, 9, d)), reach: 2400, castsShadow: true },
+  cliffB: { geometry: solid((d) => rockSlab(27.3, 10, 9, d)), reach: 2400, castsShadow: true },
   slotLights: { geometry: solid(slotLights), reach: 1800, castsShadow: false },
   shutter: { geometry: solid(shutter), reach: 1800, castsShadow: false },
   barrierLow: { geometry: solid(() => barrier(true)), reach: 1800, castsShadow: false },

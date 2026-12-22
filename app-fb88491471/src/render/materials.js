@@ -26,7 +26,7 @@ export function createMaterials(gl    , size        )            {
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, gl.RGBA8, size, size, LAYERS);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    anisotropy(gl, gl.TEXTURE_2D_ARRAY, 8);
+    anisotropy(gl, gl.TEXTURE_2D_ARRAY, 4);
     return texture;
   };
   const albedo = make();
