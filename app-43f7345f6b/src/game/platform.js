@@ -7,6 +7,3 @@ const { hands, handsBytes } = document.documentElement.dataset;
  * Bản trên máy Mac dùng bộ nhận diện của macOS nên giá trị này là null.
  */
 export const WEB_HANDS = hands ? { base: new URL(hands, document.baseURI).href, bytes: Number(handsBytes) } : null;
-
-/** Tách người khỏi nền và khớp toàn thân cần bộ nhận diện của macOS. */
-export const HAS_PERSON = WEB_HANDS === null;

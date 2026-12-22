@@ -1,5 +1,6 @@
 // Cài đặt và kỷ lục, chỉ lưu trong trình duyệt của người chơi.
 import {                BACKDROPS } from "@/camera/backdrops.js";
+import {            SUITS } from "@/camera/suit.js";
                                                         
 
 /** Vị trí ô camera nhỏ trên màn hình, hoặc ẩn hình nhưng vẫn lái bằng tay. */
@@ -16,11 +17,13 @@ import {                BACKDROPS } from "@/camera/backdrops.js";
                                                                           
                      
                     
+                                                            
+             
                                                       
                         
  
 
-export const DEFAULT_SETTINGS           = { quality: "high", blur: 1, effects: 0.9, music: 0.6, sensitivity: 1, assist: true, cameraView: "right", backdrop: "blur", skeleton: true, practiceSpeed: 0.6 };
+export const DEFAULT_SETTINGS           = { quality: "high", blur: 1, effects: 0.9, music: 0.6, sensitivity: 1, assist: true, cameraView: "right", backdrop: "blur", skeleton: true, suit: "off", practiceSpeed: 0.6 };
 
 const SETTINGS_KEY = "skyrift.settings";
 const BEST_KEY = "skyrift.best";
@@ -50,6 +53,7 @@ export function loadSettings()           {
   if (!["high", "medium", "low"].includes(settings.quality)) settings.quality = "high";
   if (!["left", "right", "hidden"].includes(settings.cameraView)) settings.cameraView = "right";
   if (!BACKDROPS.includes(settings.backdrop)) settings.backdrop = DEFAULT_SETTINGS.backdrop;
+  if (!SUITS.includes(settings.suit)) settings.suit = DEFAULT_SETTINGS.suit;
   return settings;
 }
 

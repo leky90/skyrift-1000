@@ -1,5 +1,6 @@
 // Các màn hình DOM: tải game, menu, hiệu chỉnh tay, tạm dừng, kết quả và cài đặt.
                                                       
+                                             
                                                   
                                                    
 
@@ -20,6 +21,7 @@
                            
                          
                            
+                       
                          
                                                                                                   
                                          
@@ -62,7 +64,7 @@ export class Screens {
       previous: () => actions.section(-1), next: () => actions.section(1), advance: actions.nextSection,
       slower: () => actions.speed(-1), faster: () => actions.speed(1),
       hands: actions.playHands, keyboard: actions.playKeyboard, resume: actions.resume, restart: actions.restart, home: actions.home,
-      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop, fullscreen: actions.fullscreen,
+      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop, suit: actions.nextSuit, fullscreen: actions.fullscreen,
       settings: () => this.toggleSettings(true), close: () => this.toggleSettings(false),
     };
     for (const button of document.querySelectorAll                   ("button[data-action]")) {
@@ -106,6 +108,7 @@ export class Screens {
   syncCamera()       {
     find                   ("#set-camera").value = this.settings.cameraView;
     find                   ("#set-backdrop").value = this.settings.backdrop;
+    find                   ("#set-suit").value = this.settings.suit;
     find("#photo-row").hidden = this.settings.backdrop !== "photo";
   }
 
@@ -207,6 +210,11 @@ export class Screens {
     backdrop.addEventListener("change", () => {
       s.backdrop = backdrop.value            ;
       this.syncCamera();
+      actions.change(s);
+    });
+    const suit = find                   ("#set-suit");
+    suit.addEventListener("change", () => {
+      s.suit = suit.value        ;
       actions.change(s);
     });
     const photo = find                  ("#set-photo");

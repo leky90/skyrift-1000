@@ -2,27 +2,31 @@
 // Phần này chỉ để hiển thị. Việc lái dùng bộ nhận diện tay riêng nên không bị ảnh hưởng.
                                                       
 import { BODY_JOINTS, bodyCoverage,                readBody } from "@/camera/body.js";
-                                                                         
+                                                
+import {                                    WANT_BODY, WANT_MASK } from "@/camera/person-job.js";
 import { loadPhoto } from "@/camera/photo.js";
+                                             
+import { WEB_HANDS } from "@/game/platform.js";
 import { OneEuro } from "@/hands/gestures.js";
                                               
 
                                 
                      
+             
                     
                                                                 
                    
  
 
-/** Nền thật đang hiện (off), đang chờ hình đã tách nền (waiting), hoặc đã thay xong (on). */
+/** Hình gốc đang hiện (off), đang chờ hình đã xử lý (waiting), hoặc hình đã xử lý đang hiện (on). */
                                                      
 
-// Giống hai cờ WANT_MASK và WANT_BODY trong person-worker.ts.
-const WANT_MASK = 1;
-const WANT_BODY = 2;
 const FRAME_WIDTH = 480;
-/** Tối đa khoảng 30 khung hình mỗi giây, để nhường máy cho việc nhận diện tay. */
+/** Tối đa khoảng 30 khung hình mỗi giây. */
 const MIN_GAP_MS = 30;
+/** Khi nhận diện tay mất lâu hơn mức này thì máy đang bận, nên giãn việc tách nền ra để nhường cho tay. */
+const SLOW_HANDS_MS = 38;
+const YIELD_GAP_MS = 90;
 const MAX_FAILURES = 20;
 const WARMUP_LIMIT_MS = 60_000;
 
@@ -37,7 +41,7 @@ export class PersonView {
   onState             = () => {};
                    video                  ;
                    screen                             ;
-          options                = { backdrop: "none", skeleton: false, visible: false };
+          options                = { backdrop: "none", suit: "off", skeleton: false, visible: false };
           cameraOn = false;
           worker                = null;
           run = 0;
@@ -58,6 +62,9 @@ export class PersonView {
   }
 
   configure(options               )       {
+    // Vừa đóng kính mũ hoặc vừa chọn che nền thì phải bỏ ngay hình cũ còn thấy mặt, thấy phòng thật.
+    const before = this.options;
+    if ((options.suit === "closed" && before.suit !== "closed") || (options.backdrop !== "none" && before.backdrop === "none")) this.cover();
     this.options = { ...options };
     this.refresh();
   }
@@ -76,8 +83,18 @@ export class PersonView {
     else photo?.close();
   }
 
+  /** Hình camera phải qua xử lý trước khi hiện, vì cần che nền hoặc mặc đồ phi công. */
+          get altered()          {
+    return this.options.backdrop !== "none" || this.options.suit !== "off";
+  }
+
           get want()         {
-    return (this.options.backdrop === "none" ? 0 : WANT_MASK) | (this.options.skeleton ? WANT_BODY : 0);
+    return (this.altered ? WANT_MASK : 0) | (this.options.skeleton || this.options.suit !== "off" ? WANT_BODY : 0);
+  }
+
+          cover()       {
+    this.screen.transferFromImageBitmap(null);
+    if (this.state === "on") this.set("waiting", "");
   }
 
           refresh()       {
@@ -86,20 +103,23 @@ export class PersonView {
     if (!needed && this.worker) this.stop();
     if (!this.options.skeleton) this.forget();
     // Vừa chọn che nền thì phải che ngay, không đợi tới khung hình đã tách nền đầu tiên.
-    if (this.options.backdrop === "none") this.set("off", "");
+    if (!this.altered) this.set("off", "");
     else if (this.state === "off") this.set("waiting", needed ? "Đang tách nền" : "");
   }
 
           async start()                {
     const run = ++this.run;
-    this.worker = new Worker(new URL("./person-worker.js", import.meta.url), { type: "module" });
-    this.worker.onmessage = (event                            ) => this.receive(event.data);
-    this.worker.onerror = () => this.fail("Luồng tách nền gặp lỗi.");
+    const worker = WEB_HANDS ? new Worker(new URL("./person-web-worker.js", import.meta.url), { type: "module" }) : new Worker(new URL("./person-worker.js", import.meta.url), { type: "module" });
+    this.worker = worker;
+    worker.onmessage = (event                            ) => this.receive(event.data);
+    worker.onerror = () => this.fail("Luồng tách nền gặp lỗi.");
     this.busy = false;
     this.ready = false;
     this.failures = 0;
     this.lastResult = 0;
     void this.reloadPhoto();
+    // Trên web, luồng này tự nạp MediaPipe rồi báo lại trong receive().
+    if (WEB_HANDS) return worker.postMessage({ kind: "start", base: WEB_HANDS.base }                    );
     try {
       await this.waitForDetector(run);
       if (run === this.run) this.ready = true;
@@ -115,8 +135,7 @@ export class PersonView {
     this.ready = false;
     this.rate = 0;
     this.forget();
-    this.screen.transferFromImageBitmap(null);
-    if (this.state === "on") this.set("waiting", "");
+    this.cover();
   }
 
           forget()       {
@@ -140,22 +159,31 @@ export class PersonView {
    * Xử lý khung hình hiện tại. Được gọi ngay sau khi nhận diện tay xong, để hai bộ nhận diện
    * không tranh nhau máy và độ trễ khi lái không tăng.
    */
-  async capture()                {
+  async capture(hands                     , handsMs        )                {
     const now = performance.now();
     const { worker, video } = this;
-    if (!this.ready || this.busy || !worker || video.videoWidth === 0 || now - this.lastCapture < MIN_GAP_MS) return;
+    if (!this.ready || this.busy || !worker || video.videoWidth === 0 || now - this.lastCapture < (handsMs > SLOW_HANDS_MS ? YIELD_GAP_MS : MIN_GAP_MS)) return;
     this.busy = true;
     this.lastCapture = now;
     try {
       const height = Math.round((FRAME_WIDTH * video.videoHeight) / video.videoWidth);
       const bitmap = await createImageBitmap(video, { resizeWidth: FRAME_WIDTH, resizeHeight: height, resizeQuality: "low" });
-      worker.postMessage({ kind: "frame", bitmap, backdrop: this.options.backdrop, want: this.want }                    , [bitmap]);
+      const look       = { backdrop: this.options.backdrop, suit: this.options.suit };
+      worker.postMessage({ kind: "frame", bitmap, look, want: this.want, hands }                    , [bitmap]);
     } catch {
       this.busy = false;
     }
   }
 
           receive(result              )       {
+    if ("kind" in result) {
+      if (result.kind === "ready") this.ready = true;
+      else {
+        console.info(`Bộ tách nền không khởi động được: ${result.error}`);
+        this.fail("Hãy kiểm tra mạng rồi bật lại camera.");
+      }
+      return;
+    }
     this.busy = false;
     if ("error" in result) {
       this.failures += 1;
@@ -170,7 +198,9 @@ export class PersonView {
     this.visionMs = result.visionMs;
     this.follow(this.options.skeleton ? readBody(result.body) : null, Math.min(gap / 1000, 0.2));
     if (!result.picture) return;
-    if (this.options.backdrop === "none") return result.picture.close();
+    // Khung hình xử lý theo lựa chọn cũ có thể còn thấy mặt hoặc thấy phòng thật, nên bỏ đi.
+    const { backdrop, suit } = this.options;
+    if (!this.altered || (suit === "closed" && result.look.suit !== "closed") || (backdrop !== "none" && result.look.backdrop === "none")) return result.picture.close();
     this.screen.canvas.width = result.picture.width;
     this.screen.canvas.height = result.picture.height;
     this.screen.transferFromImageBitmap(result.picture);
@@ -195,7 +225,7 @@ export class PersonView {
   /** Lỗi thì vẫn che nền thật, chỉ báo cho người chơi biết. */
           fail(message        )       {
     this.stop();
-    if (this.options.backdrop !== "none") this.set("waiting", `Không tách được nền. ${message}`);
+    if (this.altered) this.set("waiting", `Không tách được nền. ${message}`);
   }
 
           set(state               , message        )       {

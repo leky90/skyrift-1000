@@ -2,6 +2,7 @@
 import { Sound } from "@/audio/sound.js";
 import { BACKDROP_NAMES, nextBackdrop } from "@/camera/backdrops.js";
 import { PersonView } from "@/camera/person-view.js";
+import { nextSuit, SUIT_NAMES } from "@/camera/suit.js";
 import { hasPhoto, savePhoto } from "@/camera/photo.js";
 import { clamp, damp, smoothstep } from "@/engine/math.js";
 import { Keyboard } from "@/game/keyboard.js";
@@ -10,7 +11,6 @@ import { loadBest, loadSettings, saveBest, saveSettings,               } from "@
 import { autopilot } from "@/game/autopilot.js";
 import { describeVerdict } from "@/game/coach-text.js";
 import { buildLessons, demonstrate,                            } from "@/game/lessons.js";
-import { HAS_PERSON } from "@/game/platform.js";
 import { Practice, SPEED_MAX, SPEED_MIN } from "@/game/practice.js";
 import {                           readKeys, readYoke } from "@/game/reading.js";
 import {                    CRUISE_SPEED, KMH, NEUTRAL } from "@/game/ship.js";
@@ -125,7 +125,10 @@ export class Game {
     this.dock = new CameraDock(dock);
     this.person = new PersonView(video, dock.querySelector                   ("#camera-scene") );
     this.person.onState = () => this.updateDock();
-    this.tracker.onIdle = () => void this.person.capture();
+    this.tracker.onIdle = () => {
+      const { latest } = this.tracker;
+      void this.person.capture(latest?.hands.map((hand) => hand.p) ?? [], latest?.roundTripMs ?? 0);
+    };
     this.yoke = this.mapper.update([], 1 / 60);
     this.screens = new Screens(this.settings, {
       playHands: () => void this.enterHands(),
@@ -151,6 +154,7 @@ export class Game {
         this.screens.syncCamera();
       },
       nextBackdrop: () => this.changeBackdrop(),
+      nextSuit: () => this.changeSuit(),
       fullscreen: () => this.fullscreen.toggle(),
       photo: async (file) => {
         try {
@@ -471,6 +475,7 @@ export class Game {
       else if (this.mode === "hands" || this.mode === "practice") this.goHome();
     } else if (code === "KeyV" && this.mode !== "loading") this.toggleCamera();
     else if (code === "KeyB" && this.mode !== "loading") this.changeBackdrop();
+    else if (code === "KeyN" && this.mode !== "loading") this.changeSuit();
     else if (code === "KeyF") this.fullscreen.toggle();
     else if (code === "KeyR" && (this.mode === "race" || this.mode === "paused" || this.mode === "results" || this.mode === "review")) this.startRace(this.pilot);
     else if (code === "Enter" && this.mode === "review") this.startRace(this.pilot);
@@ -491,7 +496,7 @@ export class Game {
     this.stage.blur = settings.blur;
     this.mapper.sensitivity = settings.sensitivity;
     this.sound?.setVolumes(settings.effects, settings.music);
-    if (HAS_PERSON) this.person.configure({ backdrop: settings.backdrop, skeleton: settings.skeleton, visible: settings.cameraView !== "hidden" });
+    this.person.configure({ backdrop: settings.backdrop, suit: settings.suit, skeleton: settings.skeleton, visible: settings.cameraView !== "hidden" });
     this.updateDock();
   }
 
@@ -499,8 +504,14 @@ export class Game {
     this.dock.update(this.tracker.status, this.tracker.message, this.settings.cameraView, this.person);
   }
 
+          changeSuit()       {
+    this.settings.suit = nextSuit(this.settings.suit);
+    this.applySettings(this.settings);
+    this.screens.syncCamera();
+    this.hud.notice(`ĐỒ PHI CÔNG: ${SUIT_NAMES[this.settings.suit].toLocaleUpperCase("vi")}`, INK.ice);
+  }
+
           changeBackdrop()       {
-    if (!HAS_PERSON) return;
     this.settings.backdrop = nextBackdrop(this.settings.backdrop, hasPhoto());
     this.applySettings(this.settings);
     this.screens.syncCamera();
@@ -544,6 +555,7 @@ export class Game {
     if (this.practice && (this.previewing ? this.practice.finished(this.race.ship) : this.mode === "review" && this.race.ship.s > TRACK_LENGTH - 900)) this.preview();
     if (this.practice && this.mode === "race") this.coachFlight(events, dt);
     const cinematic = this.mode !== "race" && this.mode !== "paused";
+    this.stage.rearView = this.settings.backdrop === "rear" && this.dock.rearVisible ? this.dock.showRear : null;
     this.stage.draw(this.race, cinematic ? "cinematic" : "chase", step, moving);
     if (this.mode === "race" && this.race.phase === "finished") {
       this.finishClock += dt;
@@ -748,7 +760,7 @@ export class Game {
 
     if (this.practice && this.mode === "race") this.practiceHud.draw(pen, { practice: this.practice, race, reading: this.reading, pilot: this.pilot, alpha: this.hudAlpha }, (p) => this.stage.project(p, pen.width, pen.height), dt);
 
-    if (this.tracker.status === "running") this.dock.drawOverlay(pen, [yoke.left, yoke.right], this.settings.skeleton && this.person.active ? this.person : null, this.mapper.aspect);
+    if (this.tracker.status === "running") this.dock.drawOverlay(pen, [yoke.left, yoke.right], this.settings.skeleton && this.person.active ? this.person : null, this.settings.suit === "off", this.mapper.aspect);
     if (this.mode === "hands") this.guideHands(dt);
     else if (this.mode !== "race" && this.mode !== "menu" && live) {
       this.cursor.update(pen, yoke.left, yoke.right, dt);

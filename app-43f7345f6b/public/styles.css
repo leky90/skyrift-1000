@@ -16,8 +16,6 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--ice); font-family: var(--body); }
 [hidden] { display: none !important; }
-/* Tách nền và khung xương cần bộ nhận diện của macOS, nên bản trên web ẩn các mục này. */
-[data-hands] .needs-person { display: none !important; }
 body[data-fullscreen="none"] [data-action="fullscreen"] { display: none; }
 #view, #hud { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 #hud { pointer-events: none; z-index: 3; }
@@ -125,6 +123,8 @@ body[data-screen="loading"] #camera-dock { display: none; }
 body:is([data-screen="none"], [data-screen="pause"]) #camera-dock { top: calc(var(--u) * 122); }
 .lens { position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: rgb(6 17 26 / 0.72); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
 .lens video, .lens canvas { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); filter: saturate(0.6) brightness(0.82); }
+/* Cảnh phía sau tàu nằm dưới hình người chơi, và được lật gương cùng lúc. */
+.lens #camera-rear { filter: none; }
 /* Hình đã tách nền nằm đè lên hình gốc. Đã chọn che nền thì hình gốc không bao giờ hiện. */
 .lens canvas { position: absolute; inset: 0; visibility: hidden; filter: saturate(0.85) brightness(0.9); }
 #camera-dock[data-state="on"][data-backdrop="on"] .lens canvas { visibility: visible; }
@@ -132,8 +132,11 @@ body:is([data-screen="none"], [data-screen="pause"]) #camera-dock { top: calc(va
 .lens-note { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-size: 13px; line-height: 1.35; overflow: hidden; }
 #camera-dock[data-state="off"] .lens, #camera-dock[data-view="hidden"] .lens { display: none; }
 #camera-dock:not([data-state="on"]) .lens video { visibility: hidden; }
-.dock-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
-.dock-buttons button { flex: 1 1 auto; min-height: 36px; padding: 0 5px; font-size: 14px; white-space: nowrap; background: rgb(6 17 26 / 0.72); clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%); }
+/* Bốn nút luôn xếp thành hai hàng. Ở màn hình nhỏ, cụm nút được phép rộng hơn ô hình để chữ không bị cắt. */
+.dock-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-self: flex-end; width: max-content; min-width: 100%; }
+#camera-dock[data-view="left"] .dock-buttons { align-self: flex-start; }
+#camera-dock:is([data-state="off"], [data-view="hidden"]) .dock-buttons { grid-template-columns: 1fr; }
+.dock-buttons button { min-height: 36px; padding: 0 5px; font-size: 14px; white-space: nowrap; background: rgb(6 17 26 / 0.72); clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%); }
 .dock-buttons button:hover { padding: 0 5px; background: rgb(120 226 255 / 0.42); }
 .dock-buttons button:focus-visible { background: var(--ice); }
 #camera-dock:is([data-state="off"], [data-view="hidden"]) .swap { display: none; }
@@ -156,7 +159,7 @@ input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: va
 select:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
 @media (max-width: 860px) {
-  /* Ô camera hẹp nên ba nút xếp thành hai hàng, phần đệm bên dưới phải tính đủ cả hai. */
+  /* Dưới ô camera có hai hàng nút, phần đệm phải tính đủ cả hai. */
   /* Chừa chỗ cho nút bật camera ở góc trên. */
   .practice, .review { padding-top: 76px; }
   body[data-camera="on"] :is(.dialog, .hands) { padding-top: calc(var(--u) * 122 + var(--lens) * 0.75 + 108px); justify-content: flex-start; overflow-y: auto; }

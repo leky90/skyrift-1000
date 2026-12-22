@@ -25,6 +25,8 @@ export class HandTracker {
   /** Bộ nhận diện của bản web. Giữ lại sau khi tắt camera để lần sau bật lên là dùng được ngay. */
           detector                         = null;
           busy = false;
+  /** Có khung hình mới tới trong lúc đang bận, nên xong việc là xử lý ngay thay vì chờ khung hình kế tiếp. */
+          waiting = false;
           failures = 0;
           run = 0;
 
@@ -123,7 +125,7 @@ export class HandTracker {
     if (run === this.run) throw new Error("Bộ nhận diện tay khởi động quá lâu.");
   }
 
-  /** Mỗi lúc chỉ xử lý một khung hình; khung nào tới khi đang bận thì bỏ qua để không dồn độ trễ. */
+  /** Mỗi lúc chỉ xử lý một khung hình, và luôn lấy khung hình mới nhất để không dồn độ trễ. */
           pump(run        )       {
     const next = ()       => {
       if (run !== this.run) return;
@@ -137,6 +139,7 @@ export class HandTracker {
   }
 
           async capture()                {
+    this.waiting = this.busy;
     if (this.busy || !this.worker || this.video.videoWidth === 0) return;
     this.busy = true;
     try {
@@ -153,16 +156,18 @@ export class HandTracker {
           receive(data                                                                                             )       {
     if (!this.worker) return;
     this.busy = false;
-    this.onIdle();
+    if (this.waiting) void this.capture();
     if ("error" in data) {
       this.failures += 1;
       if (this.failures > 20) this.fail(data.error);
+      else this.onIdle();
       return;
     }
     this.failures = 0;
     const time = performance.now();
     if (this.latest) this.rate += (1000 / Math.max(time - this.latest.time, 1) - this.rate) * 0.1;
     this.latest = { ...data, time };
+    this.onIdle();
   }
 
           fail(message        )       {

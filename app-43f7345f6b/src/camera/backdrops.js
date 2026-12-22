@@ -1,10 +1,10 @@
 // Các nền thay thế cho hình camera. Hai cảnh có sẵn được vẽ bằng code nên không cần tải ảnh nào.
 // File này chạy cả trong worker nên không dùng alias "@/...".
 
-export const BACKDROPS = ["none", "blur", "cockpit", "galaxy", "photo"]         ;
+export const BACKDROPS = ["none", "blur", "rear", "cockpit", "galaxy", "photo"]         ;
                                                   
 
-export const BACKDROP_NAMES                           = { none: "giữ nguyên", blur: "làm mờ", cockpit: "buồng lái", galaxy: "dải ngân hà", photo: "ảnh của bạn" };
+export const BACKDROP_NAMES                           = { none: "giữ nguyên", blur: "làm mờ", rear: "cảnh phía sau tàu", cockpit: "buồng lái", galaxy: "dải ngân hà", photo: "ảnh của bạn" };
 
 /** Lựa chọn kế tiếp khi nhấn nút Đổi nền. Chưa có ảnh riêng thì bỏ qua mục đó. */
 export function nextBackdrop(now          , hasPhoto         )           {
@@ -139,4 +139,35 @@ export function paintBackdrop(c         , name          , w        , h        , 
   else if (name === "galaxy") paintGalaxy(c, w, h);
   else paintCockpit(c, w, h);
   c.restore();
+}
+
+/**
+ * Khung kính buồng lái cho nền "cảnh phía sau tàu". Phần còn lại để trong suốt, vì cảnh thật do bộ dựng hình của game vẽ
+ * ở lớp bên dưới.
+ */
+export function paintCanopy(c         , w        , h        )       {
+  c.clearRect(0, 0, w, h);
+  c.lineCap = "round";
+  for (const [width, color] of [[h * 0.05, "#0d141c"], [h * 0.012, "#33475a"]]         ) {
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    for (const side of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(w * (0.5 + side * 0.53), h * 0.9);
+      c.quadraticCurveTo(w * (0.5 + side * 0.44), h * 0.16, w * (0.5 + side * 0.1), -h * 0.02);
+      c.stroke();
+    }
+  }
+  // Vành buồng lái phía sau vai người lái.
+  const rim = c.createLinearGradient(0, h * 0.8, 0, h);
+  rim.addColorStop(0, "#2b3a49");
+  rim.addColorStop(0.16, "#141d27");
+  rim.addColorStop(1, "#070c12");
+  c.fillStyle = rim;
+  c.beginPath();
+  c.moveTo(0, h * 0.86);
+  c.quadraticCurveTo(w / 2, h * 0.78, w, h * 0.86);
+  c.lineTo(w, h);
+  c.lineTo(0, h);
+  c.fill();
 }

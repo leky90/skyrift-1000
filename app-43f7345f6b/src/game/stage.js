@@ -4,10 +4,12 @@ import { CameraRig,                                 shipPose } from "@/game/came
 import { FlightEffects } from "@/game/effects.js";
                                                       
 import { environmentAt } from "@/render/environment.js";
-                                                               
+                                                                         
                                               
 import { TUNNEL } from "@/world/track.js";
 
+/** Đối thủ bám phía sau trong khoảng này thì hiện trong cảnh nhìn về phía sau. */
+const REAR_RIVALS = 700;
 const PLAYER_PLUME       = [0.35, 0.62, 1.6];
 const BOOST_PLUME       = [0.75, 0.55, 2.1];
 const RIVAL_PLUMES         = [[1.8, 0.55, 0.25], [0.35, 1.5, 0.7], [1.5, 0.4, 1.4], [1.6, 1.1, 0.3], [0.4, 1.1, 1.5]];
@@ -27,6 +29,8 @@ export class Stage {
           glitch = 0;
           cut = true;
   fade = 1;
+  /** Nơi nhận cảnh phía sau tàu, hoặc null khi không ai xem. */
+  rearView                          = null;
   /** Hệ số motion blur do người chơi chọn. */
   blur = 1;
 
@@ -166,7 +170,7 @@ export class Stage {
     }];
     race.rivals.forEach((r, i) => {
       const gap = r.s - camera.s;
-      if (gap < -30 || gap > 1500) return;
+      if (gap < (this.rearView ? -REAR_RIVALS : -30) || gap > 1500) return;
       const rs = r.s + r.speed * lead;
       const p = shipPose(this.track, rs, r.u, r.h, { roll: clamp(r.bank * 1.05 + this.track.at(this.track.curvature, rs) * 260, -1.3, 1.3), side: r.bank * 40, climb: 0, speed: r.speed }, this.clock, i + 1);
       ships.push({ ...p, livery: r.livery, thrust: r.speed < 5 ? 0.18 : r.boosting ? 1.05 : 0.72, balance: [1, 1, 1], plumeReach: 1, glow: 1, flash: 0, bend: scale(this.track.frame(rs).right, r.bank * 0.12), plumeColor: RIVAL_PLUMES[i], track: [r.u, r.h, rs], hidden: false });
@@ -178,9 +182,21 @@ export class Stage {
       aberration: 0.006 + (ship.boosting ? 0.007 : 0) + this.rig.shake * 0.025 + this.rig.kick * 0.012,
       impact: { color: this.tint, glitch: this.glitch },
       fade: this.fade, cut: this.cut,
+      rear: this.rearView ? { camera: rearCamera(pose, s), show: this.rearView } : null,
     });
     this.cut = false;
   }
+}
+
+/** Mắt nhìn từ buồng lái về phía sau. Camera gắn với tàu nên cảnh nghiêng theo khi tàu nghiêng. */
+function rearCamera(pose          , s        )             {
+  return {
+    position: add(pose.position, add(scale(pose.up, 2.6), scale(pose.back, 1.2))),
+    forward: normalize(add(pose.back, scale(pose.up, -0.07))),
+    up: pose.up,
+    fov: (62 * Math.PI) / 180,
+    s,
+  };
 }
 
 /** Bằng 1 khi tàu đang nằm giữa hai vách khe. */

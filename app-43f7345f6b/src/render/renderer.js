@@ -54,6 +54,12 @@ export const QUALITIES                               = {
                   
  
 
+/** Cảnh nhỏ nhìn về phía sau tàu. show nhận khung vẽ 3D, trong đó cảnh nằm ở góc dưới bên trái. */
+                           
+                               
+                                                                           
+ 
+
                              
                                                                               
                            
@@ -66,7 +72,13 @@ export const QUALITIES                               = {
                                           
                
                
+                        
  
+
+const REAR_WIDTH = 400;
+const REAR_HEIGHT = 300;
+/** Nhìn về phía sau chỉ cần thấy tới chừng này mét, vì ô hình nhỏ. */
+const REAR_REACH = 1500;
 
 const FRAME_FLOATS = 16 * 5 + 4 * 15;
 const NEAR = 0.35;
@@ -109,6 +121,7 @@ export class Renderer {
           cascades            = [];
           frameIndex = 0;
           targets                 = null;
+          rearTargets                 = null;
           previousVP                      = null;
           previousCamera       = [0, 0, 0];
 
@@ -218,6 +231,8 @@ export class Renderer {
     if (before.shadowSize !== this.quality.shadowSize) this.shadowMap = this.createShadowMap();
     this.targets?.dispose();
     this.targets = null;
+    this.rearTargets?.dispose();
+    this.rearTargets = null;
   }
 
   render(state            )       {
@@ -233,53 +248,100 @@ export class Renderer {
       this.previousCamera = camera.position;
     }
     const models = state.ships.map((ship) => this.modelMatrix(ship, camera.position));
-    this.plumes.begin();
-    state.ships.forEach((ship, i) => {
-      if (!ship.hidden) this.plumes.add({ model: models[i], thrust: ship.thrust, balance: ship.balance, reach: ship.plumeReach, bend: ship.bend, color: ship.plumeColor, seed: i * 1.7 });
-    });
 
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.CULL_FACE);
-
     if (env.shadow > 0.01) this.renderShadows(state, models);
+    // Cảnh phía sau được vẽ trước vào một góc của khung vẽ rồi chép đi, sau đó cảnh chính phủ lên toàn bộ.
+    if (state.rear && this.frameIndex % 2 === 0) this.renderRear(state, state.rear);
+
     this.uploadFrame(state, vp, targets, models);
-
-    // Cảnh chính.
-    const main = targets.multisample ?? targets.scene;
-    main.bind();
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    this.drawTerrain(state, vp);
-    this.drawProps(state);
-    this.drawShips(state, models);
-    this.drawSky();
-    targets.multisample?.resolveTo(targets.scene);
-    this.drawWater(state, targets);
-
-    gl.disable(gl.DEPTH_TEST);
+    this.drawWorld(state, vp, targets, models, false);
     // Motion blur trước, rồi mới vẽ luồng phản lực và hạt để chúng không bị nhoè theo nền.
     targets.blurred.bind();
     this.fullscreen(this.programs.motionBlur.use().texture("uInput", 0, gl.TEXTURE_2D, targets.scene.color).texture("uSceneDepth", 1, gl.TEXTURE_2D, targets.scene.depth ).int("uSamples", this.quality.blurSamples));
     this.drawEffects(targets);
     this.drawBloom(targets);
-    const rays = this.drawRays(targets, vp, env);
-
-    targets.ldr.bind();
-    const composite = this.programs.composite.use();
-    composite.texture("uInput", 0, gl.TEXTURE_2D, targets.blurred.color).texture("uBloom", 1, gl.TEXTURE_2D, targets.bloom[0].color).texture("uRays", 2, gl.TEXTURE_2D, targets.rays.color);
-    composite.vec4("uGrade", rays, state.aberration, 0.42, env.saturation).vec3("uShadowTint", env.shadowTint).vec3("uLightTint", env.lightTint);
-    composite.vec4("uImpact", ...state.impact.color, state.impact.glitch).float("uFade", state.fade);
-    this.fullscreen(composite);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    this.fullscreen(this.programs.fxaa.use().texture("uInput", 0, gl.TEXTURE_2D, targets.ldr.color).vec2("uTexel", 1 / targets.width, 1 / targets.height));
+    this.drawComposite(state, targets, this.drawRays(targets, vp, env));
+    this.present(targets, this.canvas.width, this.canvas.height);
 
     this.previousVP = vp;
     this.previousCamera = camera.position;
+  }
+
+  /** Dựng cảnh nhìn về phía sau tàu bằng cùng các bước như cảnh chính, trừ motion blur và tia nắng. */
+          renderRear(state            , { camera, show }          )       {
+    const gl = this.gl;
+    const width = Math.min(REAR_WIDTH, this.canvas.width);
+    const height = Math.min(REAR_HEIGHT, this.canvas.height);
+    if (this.rearTargets?.width !== width || this.rearTargets.height !== height) {
+      this.rearTargets?.dispose();
+      this.rearTargets = new Targets(gl, width, height, this.quality.samples);
+    }
+    const targets = this.rearTargets;
+    const view             = { ...state, camera, blur: 0, aberration: 0, impact: { ...state.impact, glitch: 0 } };
+    const vp = multiply(perspective(camera.fov, width / height, NEAR, FAR), viewRotation(camera.forward, camera.up));
+    const models = view.ships.map((ship) => this.modelMatrix(ship, camera.position));
+    const { previousVP, previousCamera } = this;
+    this.previousVP = vp;
+    this.previousCamera = camera.position;
+    this.uploadFrame(view, vp, targets, models);
+    this.previousVP = previousVP;
+    this.previousCamera = previousCamera;
+
+    this.drawWorld(view, vp, targets, models, true);
+    targets.blurred.bind();
+    this.fullscreen(this.programs.copy.use().texture("uInput", 0, gl.TEXTURE_2D, targets.scene.color));
+    this.drawEffects(targets);
+    this.drawBloom(targets);
+    targets.rays.bind();
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.drawComposite(view, targets, 0);
+    this.present(targets, width, height);
+    show(this.canvas, width, height);
+  }
+
+  /** Vẽ địa hình, vật thể, tàu, bầu trời và mặt nước vào targets.scene. Kết thúc với phép thử độ sâu đã tắt. */
+          drawWorld(state            , vp              , targets         , models                , rear         )       {
+    const gl = this.gl;
+    this.plumes.begin();
+    state.ships.forEach((ship, i) => {
+      if (!ship.hidden) this.plumes.add({ model: models[i], thrust: ship.thrust, balance: ship.balance, reach: ship.plumeReach, bend: ship.bend, color: ship.plumeColor, seed: i * 1.7 });
+    });
+    gl.enable(gl.DEPTH_TEST);
+    (targets.multisample ?? targets.scene).bind();
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    this.drawTerrain(state, vp, rear);
+    this.drawProps(state, rear);
+    this.drawShips(state, models);
+    this.drawSky();
+    targets.multisample?.resolveTo(targets.scene);
+    this.drawWater(state, targets, rear);
+    gl.disable(gl.DEPTH_TEST);
+  }
+
+          drawComposite(state            , targets         , rays        )       {
+    const { environment: env } = state;
+    const { TEXTURE_2D } = this.gl;
+    targets.ldr.bind();
+    const composite = this.programs.composite.use();
+    composite.texture("uInput", 0, TEXTURE_2D, targets.blurred.color).texture("uBloom", 1, TEXTURE_2D, targets.bloom[0].color).texture("uRays", 2, TEXTURE_2D, targets.rays.color);
+    composite.vec4("uGrade", rays, state.aberration, 0.42, env.saturation).vec3("uShadowTint", env.shadowTint).vec3("uLightTint", env.lightTint);
+    composite.vec4("uImpact", ...state.impact.color, state.impact.glitch).float("uFade", state.fade);
+    this.fullscreen(composite);
+  }
+
+  /** Khử răng cưa lần cuối và đưa hình ra khung vẽ, bắt đầu từ góc dưới bên trái. */
+          present(targets         , width        , height        )       {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    this.fullscreen(this.programs.fxaa.use().texture("uInput", 0, gl.TEXTURE_2D, targets.ldr.color).vec2("uTexel", 1 / targets.width, 1 / targets.height));
   }
 
   // ---------------------------------------------------------------- Dữ liệu chung
@@ -433,36 +495,37 @@ export class Renderer {
     return program.use().texture("uAlbedo", 0, gl.TEXTURE_2D_ARRAY, this.materials.albedo).texture("uDetail", 1, gl.TEXTURE_2D_ARRAY, this.materials.detail).texture("uShadowMap", 2, gl.TEXTURE_2D_ARRAY, this.shadowMap);
   }
 
-          drawTerrain(state            , vp              )       {
+          drawTerrain(state            , vp              , rear         )       {
     const gl = this.gl;
     const s = state.camera.s;
-    const reach = 3400;
-    const insideTunnel = s > TUNNEL.start + 260 && s < TUNNEL.end - 1400;
+    const [from, to] = rear ? [s - REAR_REACH, s + 40] : [s - 40, s + 3400];
+    // Vách hầm cong nên từ giữa hầm không nhìn thấy cửa hầm ở xa.
+    const insideTunnel = rear ? s > TUNNEL.start + 1400 && s < TUNNEL.end : s > TUNNEL.start + 260 && s < TUNNEL.end - 1400;
     const program = this.bindLit(this.programs.terrain);
     if (!insideTunnel) {
-      const visible = this.chunks.filter((c) => c.s1 > s - 40 && c.s0 < s + reach && this.inView(sub(c.center, state.camera.position), c.radius, vp));
+      const visible = this.chunks.filter((c) => c.s1 > from && c.s0 < to && this.inView(sub(c.center, state.camera.position), c.radius, vp));
       for (const chunk of visible) {
-        const gap = Math.max(0, chunk.s0 - s);
+        const gap = Math.max(0, chunk.s0 - s, s - chunk.s1);
         const lod = gap < 620 ? 0 : gap < 1700 ? 1 : 2;
         program.vec3("uOrigin", chunk.origin);
         gl.bindVertexArray(chunk.vaos[lod]);
         gl.drawElements(gl.TRIANGLES, this.uploader.countFor(lod), gl.UNSIGNED_SHORT, 0);
         this.drawCalls += 1;
       }
-      if (this.facade && s < TUNNEL.start + 30 && s > TUNNEL.start - reach) {
+      if (this.facade && !rear && s < TUNNEL.start + 30 && to > TUNNEL.start) {
         program.vec3("uOrigin", this.facade.origin);
         gl.bindVertexArray(this.facade.mesh.vao);
         gl.drawElements(gl.TRIANGLES, this.facade.mesh.count, gl.UNSIGNED_INT, 0);
         this.drawCalls += 1;
       }
     }
-    if (this.tunnel && s > TUNNEL.start - 1600 && s < TUNNEL.end + 60) {
+    if (this.tunnel && (rear ? s > TUNNEL.start && from < TUNNEL.end : s > TUNNEL.start - 1600 && s < TUNNEL.end + 60)) {
       this.bindLit(this.programs.tunnel);
       gl.bindVertexArray(this.tunnel.vao);
       // Lưới hầm có 1 m mỗi hàng nên cắt được đúng đoạn đang nhìn thấy.
       const perRow = this.tunnel.count / (TUNNEL.end - TUNNEL.start);
-      const first = Math.max(0, Math.floor(s - 40 - TUNNEL.start));
-      const last = Math.min(TUNNEL.end - TUNNEL.start, Math.ceil(s + 1900 - TUNNEL.start));
+      const first = Math.max(0, Math.floor(from - TUNNEL.start));
+      const last = Math.min(TUNNEL.end - TUNNEL.start, Math.ceil(Math.min(to, s + 1900) - TUNNEL.start));
       if (last > first) gl.drawElements(gl.TRIANGLES, (last - first) * perRow, gl.UNSIGNED_INT, first * perRow * 4);
       this.drawCalls += 1;
     }
@@ -492,10 +555,11 @@ export class Renderer {
     this.drawCalls += 1;
   }
 
-          drawProps(state            )       {
+          drawProps(state            , rear         )       {
     const gl = this.gl;
     const s = state.camera.s;
     const range = (prop         )                   => {
+      if (rear) return [Math.max(s - Math.min(prop.reach * this.quality.reach, REAR_REACH), s > TUNNEL.start + 700 && s < TUNNEL.end ? TUNNEL.start - 10 : -Infinity), s + 45];
       let far = s + prop.reach * (prop.reach > 1400 ? 1 : this.quality.reach);
       // Vách hầm che khuất mọi thứ bên ngoài.
       if (s > TUNNEL.start && s < TUNNEL.end - 700) far = Math.min(far, TUNNEL.end + 10);
@@ -528,9 +592,9 @@ export class Renderer {
     this.fullscreen(this.programs.sky.use());
   }
 
-          drawWater(state            , targets         )       {
+          drawWater(state            , targets         , rear         )       {
     const s = state.camera.s;
-    if (!this.water || s < 5200 || s > TUNNEL.start + 20) return;
+    if (!this.water || s < 5200 || s > TUNNEL.start + (rear ? 500 : 20)) return;
     const gl = this.gl;
     gl.disable(gl.DEPTH_TEST);
     targets.copy.bind();

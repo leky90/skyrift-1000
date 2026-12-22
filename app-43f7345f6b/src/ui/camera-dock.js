@@ -18,6 +18,7 @@ export class CameraDock {
                    lens             ;
                    note             ;
                    label             ;
+                   rear                          ;
           state            = "off";
           view             = "right";
           idle = 0;
@@ -27,6 +28,7 @@ export class CameraDock {
     this.lens = root.querySelector             (".lens") ;
     this.note = root.querySelector             (".lens-note") ;
     this.label = root.querySelector             (".camera-label") ;
+    this.rear = root.querySelector                   ("#camera-rear") .getContext("2d", { alpha: false }) ;
     // Khi đang đua, con trỏ chuột và các nút chỉ hiện lúc người chơi di chuột.
     window.addEventListener("pointermove", () => {
       document.body.dataset.pointer = "active";
@@ -34,6 +36,21 @@ export class CameraDock {
       this.idle = window.setTimeout(() => delete document.body.dataset.pointer, POINTER_IDLE_MS);
     });
   }
+
+  /** Hình người chơi đã tách nền đang hiện, nên lớp nền phía dưới mới nhìn thấy được. */
+  get rearVisible()          {
+    return this.state === "on" && this.view !== "hidden" && this.root.dataset.backdrop === "on";
+  }
+
+  /** Chép cảnh phía sau tàu từ góc dưới bên trái của khung vẽ 3D. CSS lật gương lớp này cùng với hình camera. */
+           showRear = (source                   , width        , height        )       => {
+    const { canvas } = this.rear;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    this.rear.drawImage(source, 0, source.height - height, width, height, 0, 0, width, height);
+  };
 
   /** person là trạng thái tách nền: khi chưa có hình đã tách thì ô camera che kín thay vì để lộ nền thật. */
   update(status               , message        , view            , person                                           )       {
@@ -49,8 +66,8 @@ export class CameraDock {
     this.note.textContent = this.state === "on" ? person.message : message;
   }
 
-  /** Vẽ khung xương toàn thân và hai tay lên hình camera để người chơi biết máy đang nhìn thấy gì. */
-  drawOverlay(pen     , hands             , person                   , aspect        )       {
+  /** Vẽ khung xương toàn thân và hai tay lên hình camera để người chơi biết máy đang nhìn thấy gì. bones là false khi đang mặc đồ phi công. */
+  drawOverlay(pen     , hands             , person                   , bones         , aspect        )       {
     if (this.state !== "on" || this.view === "hidden") return;
     const box = this.lens.getBoundingClientRect();
     if (box.width === 0) return;
@@ -65,7 +82,7 @@ export class CameraDock {
     c.beginPath();
     c.rect(box.left, box.top, box.width, box.height);
     c.clip();
-    if (person?.body) {
+    if (person?.body && bones) {
       const { body } = person;
       const seen = (i        )          => body[i].confidence > BODY_CONFIDENCE;
       const spot = (i        )                   => [x0 + body[i].x * width, y0 + body[i].y * height];
