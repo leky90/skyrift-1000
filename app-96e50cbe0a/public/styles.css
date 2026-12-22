@@ -16,8 +16,9 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--ice); font-family: var(--body); }
 [hidden] { display: none !important; }
-/* Bản tĩnh trên web không có bộ nhận diện của macOS, nên ẩn mọi thứ về camera. */
-[data-build="static"] .needs-camera, html:not([data-build="static"]) .web-only { display: none !important; }
+/* Tách nền và khung xương cần bộ nhận diện của macOS, nên bản trên web ẩn các mục này. */
+[data-hands] .needs-person { display: none !important; }
+body[data-fullscreen="none"] [data-action="fullscreen"] { display: none; }
 #view, #hud { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 #hud { pointer-events: none; z-index: 3; }
 body[data-screen="none"]:not([data-pointer]) { cursor: none; }
@@ -26,7 +27,7 @@ body[data-screen="none"]:not([data-pointer]) { cursor: none; }
 h1, h2, p, dl, dd { margin: 0; }
 h2 { font: italic 700 clamp(28px, 3.6vw, 52px)/1.05 var(--label); text-wrap: balance; }
 
-.logo { font: italic 800 clamp(54px, 10.5vw, 158px)/0.84 var(--label); letter-spacing: -0.015em; text-shadow: 0 4px 40px rgb(0 0 0 / 0.35); }
+.logo { font: italic 800 clamp(54px, min(10.5vw, 17vh), 158px)/0.84 var(--label); letter-spacing: -0.015em; text-shadow: 0 4px 40px rgb(0 0 0 / 0.35); }
 .logo span { color: transparent; -webkit-text-stroke: 2px var(--ice); }
 
 /* Tải game */
@@ -42,11 +43,11 @@ progress::-moz-progress-bar { background: var(--cyan); }
 .lead { max-width: 760px; }
 .pitch { margin: 22px 0 28px; max-width: 34ch; font-size: clamp(17px, 1.5vw, 22px); line-height: 1.42; text-shadow: 0 1px 14px rgb(0 0 0 / 0.55); }
 .best { margin-top: 20px; font-size: 15px; opacity: 0.8; }
-.web-note { margin-top: 12px; max-width: 46ch; font-size: 15px; line-height: 1.45; opacity: 0.9; }
 .touch-note { display: none; margin-top: 12px; font-size: 16.5px; font-weight: 600; color: var(--amber); }
 @media (hover: none) and (pointer: coarse) { .touch-note { display: block; } }
 .actions { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .actions.row { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.pair { display: flex; flex-wrap: wrap; gap: 6px; }
 
 button {
   min-height: 52px; padding: 0 30px; border: 0; cursor: pointer;
@@ -57,8 +58,8 @@ button {
 }
 button:hover, button.aimed { background: rgb(120 226 255 / 0.36); padding-right: 42px; }
 button:focus-visible { background: var(--ice); color: var(--ink); outline: none; }
-button.primary, [data-build="static"] .actions [data-action="keyboard"] { min-height: 62px; font-size: 26px; background: var(--ice); color: var(--ink); }
-button.primary:hover, button.primary.aimed, [data-build="static"] .actions [data-action="keyboard"]:hover { background: var(--pink); }
+button.primary { min-height: 62px; font-size: 26px; background: var(--ice); color: var(--ink); }
+button.primary:hover, button.primary.aimed { background: var(--pink); }
 button.quiet { background: rgb(6 17 26 / 0.45); }
 
 .guide { display: grid; gap: 22px; width: min(350px, 34vw); text-shadow: 0 1px 10px rgb(0 0 0 / 0.7); }
@@ -171,4 +172,3 @@ select:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
   .keys { display: none; }
   .pitch { margin: 12px 0 16px; }
 }
-[data-build="static"] .keys { display: grid; padding-top: 0; border-top: 0; }

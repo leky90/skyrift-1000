@@ -10,7 +10,7 @@ import { loadBest, loadSettings, saveBest, saveSettings,               } from "@
 import { autopilot } from "@/game/autopilot.js";
 import { describeVerdict } from "@/game/coach-text.js";
 import { buildLessons, demonstrate,                            } from "@/game/lessons.js";
-import { HAS_CAMERA } from "@/game/platform.js";
+import { HAS_PERSON } from "@/game/platform.js";
 import { Practice, SPEED_MAX, SPEED_MIN } from "@/game/practice.js";
 import {                           readKeys, readYoke } from "@/game/reading.js";
 import {                    CRUISE_SPEED, KMH, NEUTRAL } from "@/game/ship.js";
@@ -21,6 +21,7 @@ import { HandTracker } from "@/hands/tracker.js";
 import { Renderer } from "@/render/renderer.js";
 import { CameraDock } from "@/ui/camera-dock.js";
 import { INK, Pen } from "@/ui/draw.js";
+import { Fullscreen } from "@/ui/fullscreen.js";
 import { HandCursor } from "@/ui/hand-cursor.js";
 import { Hologram } from "@/ui/hologram.js";
 import { Hud } from "@/ui/hud.js";
@@ -91,6 +92,8 @@ export class Game {
                    hologram = new Hologram();
                    cursor = new HandCursor();
                    keyboard = new Keyboard();
+                   fullscreen = new Fullscreen();
+          leftFullscreen = -Infinity;
                    screens         ;
                    dock            ;
   /** Camera vừa được bật giữa cuộc đua và đang chờ nhận tay. */
@@ -148,6 +151,7 @@ export class Game {
         this.screens.syncCamera();
       },
       nextBackdrop: () => this.changeBackdrop(),
+      fullscreen: () => this.fullscreen.toggle(),
       photo: async (file) => {
         try {
           await savePhoto(file);
@@ -165,6 +169,14 @@ export class Game {
       },
     });
     this.keyboard.onPress = (code) => this.onKey(code);
+    this.fullscreen.onChange = (active, asked) => {
+      this.screens.fullscreen(this.fullscreen.state);
+      // Trình duyệt tự thoát toàn màn hình, thường do phím Esc: người chơi cần một nhịp dừng để nhìn lại.
+      if (active || asked) return;
+      this.leftFullscreen = performance.now();
+      this.pause();
+    };
+    this.screens.fullscreen(this.fullscreen.state);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.mode === "race" && this.race.phase !== "finished") this.pause();
     });
@@ -352,7 +364,6 @@ export class Game {
 
   /** Tắt hẳn camera (đèn camera cũng tắt) hoặc bật lại, kể cả khi đang đua. */
   toggleCamera()       {
-    if (!HAS_CAMERA) return;
     const { status } = this.tracker;
     if (status !== "off" && status !== "error") {
       this.awaitingHands = false;
@@ -378,7 +389,6 @@ export class Game {
   }
 
   startRace(pilot       )       {
-    if (!HAS_CAMERA) pilot = "keyboard";
     if (pilot === "hands" && this.tracker.status !== "running") {
       void this.enterHands();
       return;
@@ -453,16 +463,16 @@ export class Game {
 
           onKey(code        )       {
     if (code === "Escape" || code === "KeyP") {
+      // Cùng một lần nhấn Esc đã thoát toàn màn hình và tạm dừng thì không được làm bay tiếp.
+      if (code === "Escape" && performance.now() - this.leftFullscreen < 300) return;
       if (this.mode === "race") this.pause();
       else if (this.mode === "paused") this.resume();
       else if (this.mode === "review" || (this.mode === "hands" && this.practice)) this.openPractice();
       else if (this.mode === "hands" || this.mode === "practice") this.goHome();
     } else if (code === "KeyV" && this.mode !== "loading") this.toggleCamera();
     else if (code === "KeyB" && this.mode !== "loading") this.changeBackdrop();
-    else if (code === "KeyF") {
-      if (document.fullscreenElement) void document.exitFullscreen();
-      else void document.documentElement.requestFullscreen().catch(() => {});
-    } else if (code === "KeyR" && (this.mode === "race" || this.mode === "paused" || this.mode === "results" || this.mode === "review")) this.startRace(this.pilot);
+    else if (code === "KeyF") this.fullscreen.toggle();
+    else if (code === "KeyR" && (this.mode === "race" || this.mode === "paused" || this.mode === "results" || this.mode === "review")) this.startRace(this.pilot);
     else if (code === "Enter" && this.mode === "review") this.startRace(this.pilot);
     else if (this.practice && (code === "Minus" || code === "NumpadSubtract")) this.changeSpeed(-1);
     else if (this.practice && (code === "Equal" || code === "NumpadAdd")) this.changeSpeed(1);
@@ -481,7 +491,7 @@ export class Game {
     this.stage.blur = settings.blur;
     this.mapper.sensitivity = settings.sensitivity;
     this.sound?.setVolumes(settings.effects, settings.music);
-    this.person.configure({ backdrop: settings.backdrop, skeleton: settings.skeleton, visible: settings.cameraView !== "hidden" });
+    if (HAS_PERSON) this.person.configure({ backdrop: settings.backdrop, skeleton: settings.skeleton, visible: settings.cameraView !== "hidden" });
     this.updateDock();
   }
 
@@ -490,7 +500,7 @@ export class Game {
   }
 
           changeBackdrop()       {
-    if (!HAS_CAMERA) return;
+    if (!HAS_PERSON) return;
     this.settings.backdrop = nextBackdrop(this.settings.backdrop, hasPhoto());
     this.applySettings(this.settings);
     this.screens.syncCamera();

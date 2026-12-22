@@ -20,6 +20,7 @@
                            
                          
                            
+                         
                                                                                                   
                                          
                                        
@@ -61,7 +62,7 @@ export class Screens {
       previous: () => actions.section(-1), next: () => actions.section(1), advance: actions.nextSection,
       slower: () => actions.speed(-1), faster: () => actions.speed(1),
       hands: actions.playHands, keyboard: actions.playKeyboard, resume: actions.resume, restart: actions.restart, home: actions.home,
-      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop,
+      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop, fullscreen: actions.fullscreen,
       settings: () => this.toggleSettings(true), close: () => this.toggleSettings(false),
     };
     for (const button of document.querySelectorAll                   ("button[data-action]")) {
@@ -106,6 +107,12 @@ export class Screens {
     find                   ("#set-camera").value = this.settings.cameraView;
     find                   ("#set-backdrop").value = this.settings.backdrop;
     find("#photo-row").hidden = this.settings.backdrop !== "photo";
+  }
+
+  /** Nút toàn màn hình đổi chữ theo trạng thái, và được ẩn khi trình duyệt không hỗ trợ. */
+  fullscreen(state                       )       {
+    document.body.dataset.fullscreen = state;
+    for (const button of document.querySelectorAll             ("[data-action=fullscreen]")) button.textContent = state === "on" ? "Thoát toàn màn hình" : "Toàn màn hình";
   }
 
   best(text        )       {

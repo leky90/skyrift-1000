@@ -1,5 +1,8 @@
-// Quản lý camera và bộ nhận diện tay. Hình ảnh chỉ đi từ trình duyệt tới tiến trình trên cùng máy.
+// Quản lý camera và bộ nhận diện tay. Bản trên máy Mac gửi hình cho tiến trình trên cùng máy,
+// còn bản trên web nhận diện ngay trong trình duyệt. Hình camera không bao giờ rời khỏi máy của người chơi.
+import { WEB_HANDS } from "@/game/platform.js";
                                                      
+                                                                        
 
                                                                                      
 
@@ -19,6 +22,8 @@ export class HandTracker {
   onIdle             = () => {};
           stream                     = null;
           worker                = null;
+  /** Bộ nhận diện của bản web. Giữ lại sau khi tắt camera để lần sau bật lên là dùng được ngay. */
+          detector                         = null;
           busy = false;
           failures = 0;
           run = 0;
@@ -35,7 +40,10 @@ export class HandTracker {
     const run = ++this.run;
     this.set("preparing", "Đang chuẩn bị bộ nhận diện tay trên máy này.");
     try {
-      await this.waitForDetector(run);
+      // Bản web tải bộ nhận diện trong lúc chờ người chơi cho phép dùng camera.
+      const loading = WEB_HANDS ? this.loadDetector(WEB_HANDS) : null;
+      loading?.catch(() => {});
+      if (!loading) await this.waitForDetector(run);
       if (run !== this.run) return false;
       this.set("permission", "Hãy cho phép trình duyệt dùng camera.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 }, facingMode: "user" } });
@@ -48,7 +56,12 @@ export class HandTracker {
       this.video.srcObject = stream;
       await this.video.play();
       this.aspect = this.video.videoWidth / this.video.videoHeight || 4 / 3;
-      this.worker = new Worker(new URL("./tracker-worker.js", import.meta.url), { type: "module" });
+      if (loading) {
+        this.set("preparing", "Đang chuẩn bị bộ nhận diện tay.");
+        const worker = await loading;
+        if (run !== this.run) return false;
+        this.worker = worker;
+      } else this.worker = new Worker(new URL("./tracker-worker.js", import.meta.url), { type: "module" });
       this.worker.onmessage = (event) => this.receive(event.data);
       this.worker.onerror = () => this.fail("Luồng xử lý hình ảnh gặp lỗi.");
       this.failures = 0;
@@ -67,11 +80,34 @@ export class HandTracker {
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     this.video.srcObject = null;
-    this.worker?.terminate();
+    if (!this.detector) this.worker?.terminate();
     this.worker = null;
     this.latest = null;
     this.rate = 0;
     if (this.status !== "off") this.set("off", "");
+  }
+
+  /** Tải MediaPipe vào một luồng riêng. Lần tải nào hỏng thì lần bật camera sau sẽ tải lại. */
+          loadDetector(source                                 )                  {
+    this.detector ??= new Promise        ((resolve, reject) => {
+      const worker = new Worker(new URL("./web-worker.js", import.meta.url), { type: "module" });
+      const broken = (reason        )       => {
+        console.info(`Bộ nhận diện tay không khởi động được: ${reason}`);
+        worker.terminate();
+        this.detector = null;
+        reject(new Error("Không tải được bộ nhận diện tay. Hãy kiểm tra mạng rồi thử lại, hoặc dùng Chrome hay Edge bản mới."));
+      };
+      worker.onerror = (event) => broken(event.message);
+      worker.onmessage = (event                             ) => {
+        const { data } = event;
+        if (!("kind" in data)) return;
+        if (data.kind === "ready") resolve(worker);
+        else if (data.kind === "broken") broken(data.error);
+        else if (this.status === "preparing") this.set("preparing", `Đang tải bộ nhận diện tay: ${data.done}%. Những lần sau sẽ nhanh hơn.`);
+      };
+      worker.postMessage({ kind: "start", ...source }                      );
+    });
+    return this.detector;
   }
 
           async waitForDetector(run        )                {
@@ -106,13 +142,16 @@ export class HandTracker {
     try {
       const height = Math.round(FRAME_WIDTH / this.aspect);
       const bitmap = await createImageBitmap(this.video, { resizeWidth: FRAME_WIDTH, resizeHeight: height, resizeQuality: "low" });
-      this.worker.postMessage({ bitmap }, [bitmap]);
+      // Camera có thể vừa bị tắt trong lúc chụp khung hình này.
+      if (this.worker) this.worker.postMessage({ kind: "frame", bitmap }                      , [bitmap]);
+      else bitmap.close();
     } catch {
       this.busy = false;
     }
   }
 
           receive(data                                                                                             )       {
+    if (!this.worker) return;
     this.busy = false;
     this.onIdle();
     if ("error" in data) {
