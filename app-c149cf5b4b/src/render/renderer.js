@@ -7,13 +7,15 @@ import { FAR_SHADOW, FAR_SHADOW_STEP,           lodSpans, NEAR_SHADOW } from "@/
 import { ParticleSystem, PARTICLE_FLOATS } from "@/render/particles.js";
 import { PLUME_FLOATS, PlumeBatch } from "@/render/plume.js";
 import { ChunkUploader,                                            PROP_ATTRIBUTES, TERRAIN_ATTRIBUTES, pointInstances, uploadFacade, uploadGeometry, uploadInstances, uploadTunnel, uploadWater } from "@/render/world-buffers.js";
+import { COCKPIT_FRAGMENT, COCKPIT_VERTEX, WINDSHIELD_FRAGMENT } from "@/shaders/cockpit.js";
 import { FULLSCREEN_VERTEX } from "@/shaders/common.js";
 import { PARTICLE_FRAGMENT, PARTICLE_VERTEX, PLUME_FRAGMENT, PLUME_VERTEX } from "@/shaders/effects.js";
-import { BLOOM_DOWN, BLOOM_UP, COMPOSITE, COPY, FXAA, GOD_RAYS, MOTION_BLUR } from "@/shaders/post.js";
+import { BLOOM_DOWN, BLOOM_UP, COMPOSITE, COPY, FXAA, GOD_RAYS, MOTION_BLUR, MOTION_BLUR_WIDE } from "@/shaders/post.js";
 import * as scene from "@/shaders/scene.js";
 import { PROPS,               } from "@/world/props.js";
                                                   
-import { buildShip } from "@/world/ship-model.js";
+import { buildCockpit, buildWindshield, PILOT_EYE } from "@/world/cockpit-model.js";
+import { buildNose, buildShip } from "@/world/ship-model.js";
 import { buildFacade, buildTerrainChunk, buildTunnel, buildWater, terrainChunkStarts } from "@/world/terrain.js";
 import {                              TUNNEL } from "@/world/track.js";
 
@@ -53,6 +55,26 @@ export const QUALITIES                               = {
                    
               
                   
+                                                                                                       
+                                
+ 
+
+                                
+                 
+                    
+               
+                                      
+                
+                   
+                                                
+                
+                                                       
+                   
+               
+                
+                
+                                                                                       
+                 
  
 
 /** Cảnh nhỏ nhìn về phía sau tàu. show nhận khung vẽ 3D, trong đó cảnh nằm ở góc dưới bên trái. */
@@ -84,7 +106,8 @@ const REAR_REACH = 1500;
 const FRAME_FLOATS = 16 * 5 + 4 * 15;
 const NEAR = 0.35;
 const FAR = 7000;
-const BLOOM_LEVELS = 6;
+const BLOOM_LEVELS = 5;
+const BLOOM_GAIN = 0.1;
 
                    
                        
@@ -99,6 +122,8 @@ export class Renderer {
            particles = new ParticleSystem(1500);
   quality         ;
   resolutionScale = 1;
+  /** Đang nhắm 120 FPS: số khung hình tăng gấp đôi tự làm mịn mép hình, nên bớt phần khử răng cưa nhiều mẫu. */
+  swift = false;
   drawCalls = 0;
                    canvas                   ;
                    programs                         ;
@@ -113,6 +138,9 @@ export class Renderer {
           water                 = null;
           facade                                         = null;
                    ship         ;
+                   nose         ;
+                   cockpit         ;
+                   windshield         ;
                    plumes = new PlumeBatch(6);
                    plumeBuffer             ;
                    plumeVao                        ;
@@ -136,8 +164,10 @@ export class Renderer {
     this.programs = {
       terrain: make("terrain", scene.TERRAIN_VERTEX, scene.TERRAIN_FRAGMENT, TERRAIN_ATTRIBUTES),
       prop: make("prop", scene.PROP_VERTEX, scene.PROP_FRAGMENT, PROP_ATTRIBUTES),
-      foliage: make("foliage", scene.PROP_VERTEX, scene.FOLIAGE_FRAGMENT, PROP_ATTRIBUTES),
+      foliage: make("foliage", scene.FOLIAGE_VERTEX, scene.FOLIAGE_FRAGMENT, PROP_ATTRIBUTES),
       ship: make("ship", scene.SHIP_VERTEX, scene.SHIP_FRAGMENT, PROP_ATTRIBUTES),
+      cockpit: make("cockpit", COCKPIT_VERTEX, COCKPIT_FRAGMENT, PROP_ATTRIBUTES),
+      windshield: make("windshield", COCKPIT_VERTEX, WINDSHIELD_FRAGMENT, PROP_ATTRIBUTES),
       tunnel: make("tunnel", scene.TUNNEL_VERTEX, scene.TUNNEL_FRAGMENT, { aPos: 0, aNormal: 1, aTrack: 2 }),
       water: make("water", scene.WATER_VERTEX, scene.WATER_FRAGMENT, { aPos: 0 }),
       sky: make("sky", scene.SKY_VERTEX, scene.SKY_FRAGMENT),
@@ -147,6 +177,7 @@ export class Renderer {
       depthShip: make("depthShip", scene.DEPTH_SHIP_VERTEX, scene.DEPTH_FRAGMENT, { aPos: 0 }),
       plume: make("plume", PLUME_VERTEX, PLUME_FRAGMENT, { aPos: 0, aTangent: 1, aShape: 2, aColor: 3 }),
       particle: make("particle", PARTICLE_VERTEX, PARTICLE_FRAGMENT, { aCorner: 0, iPosSize: 1, iVelLife: 2, iColor: 3, iKind: 4 }),
+      motionBlurWide: make("motionBlurWide", FULLSCREEN_VERTEX, MOTION_BLUR_WIDE),
       motionBlur: make("motionBlur", FULLSCREEN_VERTEX, MOTION_BLUR),
       copy: make("copy", FULLSCREEN_VERTEX, COPY),
       bloomDown: make("bloomDown", FULLSCREEN_VERTEX, BLOOM_DOWN),
@@ -163,6 +194,9 @@ export class Renderer {
     gl.bindBufferBase(gl.UNIFORM_BUFFER, FRAME_BINDING, this.frameBuffer);
     this.uploader = new ChunkUploader(gl);
     this.ship = uploadGeometry(gl, buildShip(), null);
+    this.nose = uploadGeometry(gl, buildNose(), null);
+    this.cockpit = uploadGeometry(gl, buildCockpit(), null);
+    this.windshield = uploadGeometry(gl, buildWindshield(), null);
     this.shadowMap = this.createShadowMap();
 
     this.plumeBuffer = gl.createBuffer() ;
@@ -265,9 +299,9 @@ export class Renderer {
     this.uploadFrame(state, vp, targets, models);
     this.drawWorld(state, vp, targets, models, false);
     // Motion blur trước, rồi mới vẽ luồng phản lực và hạt để chúng không bị nhoè theo nền.
-    targets.blurred.bind();
-    this.fullscreen(this.programs.motionBlur.use().texture("uInput", 0, gl.TEXTURE_2D, targets.scene.color).texture("uSceneDepth", 1, gl.TEXTURE_2D, targets.scene.depth ).int("uSamples", this.quality.blurSamples));
+    this.drawMotionBlur(targets);
     this.drawEffects(targets);
+    this.drawWindshield(state, targets, models);
     this.drawBloom(targets);
     this.drawComposite(state, targets, this.drawRays(targets, vp, env));
     this.present(targets, this.canvas.width, this.canvas.height);
@@ -314,15 +348,16 @@ export class Renderer {
     const gl = this.gl;
     this.plumes.begin();
     state.ships.forEach((ship, i) => {
-      if (!ship.hidden) this.plumes.add({ model: models[i], thrust: ship.thrust, balance: ship.balance, reach: ship.plumeReach, bend: ship.bend, color: ship.plumeColor, seed: i * 1.7 });
+      // Từ trong buồng lái không nhìn thấy luồng phụt của chính mình.
+      if (!ship.hidden && (rear || !ship.cockpit)) this.plumes.add({ model: models[i], thrust: ship.thrust, balance: ship.balance, reach: ship.plumeReach, bend: ship.bend, color: ship.plumeColor, seed: i * 1.7 });
     });
     gl.enable(gl.DEPTH_TEST);
     (targets.multisample ?? targets.scene).bind();
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     this.drawTerrain(state, vp, rear);
-    this.drawProps(state, rear);
-    this.drawShips(state, models);
+    this.drawProps(state, rear, targets.samples > 0);
+    this.drawShips(state, models, rear);
     this.drawSky();
     targets.multisample?.resolveTo(targets.scene);
     this.drawWater(state, targets, rear);
@@ -336,7 +371,7 @@ export class Renderer {
     const composite = this.programs.composite.use();
     composite.texture("uInput", 0, TEXTURE_2D, targets.blurred.color).texture("uBloom", 1, TEXTURE_2D, targets.bloom[0].color).texture("uRays", 2, TEXTURE_2D, targets.rays.color);
     composite.vec4("uGrade", rays, state.aberration, 0.42, env.saturation).vec3("uShadowTint", env.shadowTint).vec3("uLightTint", env.lightTint);
-    composite.vec4("uImpact", ...state.impact.color, state.impact.glitch).float("uFade", state.fade);
+    composite.vec4("uImpact", ...state.impact.color, state.impact.glitch).float("uFade", state.fade).float("uBloomGain", BLOOM_GAIN);
     this.fullscreen(composite);
   }
 
@@ -345,7 +380,9 @@ export class Renderer {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
-    this.fullscreen(this.programs.fxaa.use().texture("uInput", 0, gl.TEXTURE_2D, targets.ldr.color).vec2("uTexel", 1 / targets.width, 1 / targets.height));
+    // Hình càng bị phóng to nhiều thì càng cần làm nét, còn đúng cỡ thì giữ nguyên.
+    const sharpen = Math.min(1, Math.max(0, width / targets.width - 1) * 2.6);
+    this.fullscreen(this.programs.fxaa.use().texture("uInput", 0, gl.TEXTURE_2D, targets.ldr.color).vec2("uTexel", 1 / targets.width, 1 / targets.height).float("uSharpen", sharpen));
   }
 
   // ---------------------------------------------------------------- Dữ liệu chung
@@ -484,7 +521,8 @@ export class Renderer {
         const program = this.programs.depthShip.use().mat4("uLight", multiply(cascade.matrix, translation(...sub(state.camera.position, cascade.origin))));
         gl.bindVertexArray(this.ship.vao);
         state.ships.forEach((ship, i) => {
-          if (ship.hidden) return;
+          // Vỏ tàu không được đổ bóng lên chính khoang lái bên trong nó.
+          if (ship.hidden || ship.cockpit) return;
           program.mat4("uModel", models[i]);
           gl.drawElements(gl.TRIANGLES, this.ship.count, gl.UNSIGNED_INT, 0);
           this.drawCalls += 1;
@@ -561,7 +599,7 @@ export class Renderer {
     this.drawCalls += 1;
   }
 
-          drawProps(state            , rear         )       {
+          drawProps(state            , rear         , multisampled         )       {
     const gl = this.gl;
     const s = state.camera.s;
     const range = (prop         )                   => {
@@ -577,24 +615,57 @@ export class Renderer {
     this.bindLit(this.programs.prop);
     for (const prop of this.props) if (prop.solid) draw(prop, prop.solid);
     const foliage = this.bindLit(this.programs.foliage);
-    foliage.texture("uLeaves", 3, gl.TEXTURE_2D, this.materials.leaves);
-    if (this.quality.samples > 0) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    // Có nhiều mẫu thì mép lá được làm mịn theo độ phủ, không có thì phải cắt đúng giữa mép để lá không phình ra.
+    foliage.texture("uLeaves", 3, gl.TEXTURE_2D, this.materials.leaves).float("uCutoff", multisampled ? 0.05 : 0.5);
+    if (multisampled) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     gl.colorMask(true, true, true, false);
     for (const prop of this.props) if (prop.leaves) draw(prop, prop.leaves);
     gl.colorMask(true, true, true, true);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   }
 
-          drawShips(state            , models                )       {
+          drawShips(state            , models                , rear         )       {
     const gl = this.gl;
     const program = this.bindLit(this.programs.ship);
-    gl.bindVertexArray(this.ship.vao);
     state.ships.forEach((ship, i) => {
       if (ship.hidden) return;
-      program.mat4("uModel", models[i]).float("uLivery", ship.livery).float("uThrust", ship.thrust).float("uFlash", ship.flash).vec3("uTrack", ship.track);
-      gl.drawElements(gl.TRIANGLES, this.ship.count, gl.UNSIGNED_INT, 0);
+      // Ngồi trong buồng lái thì chỉ thấy mũi tàu. Cảnh nhìn về phía sau vẫn cần cả con tàu.
+      const mesh = ship.cockpit && !rear ? this.nose : this.ship;
+      gl.bindVertexArray(mesh.vao);
+      program.mat4("uModel", models[i]).float("uLivery", ship.livery).float("uThrust", ship.thrust).float("uFlash", ship.cockpit ? 0 : ship.flash).vec3("uTrack", ship.track);
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
       this.drawCalls += 1;
     });
+    const player = state.ships[0];
+    if (player?.cockpit && !player.hidden && !rear) this.drawCockpit(state, player, player.cockpit, models[0]);
+  }
+
+          drawCockpit(state            , ship          , gauges               , model              )       {
+    const gl = this.gl;
+    const { sun } = state.environment;
+    const { road, engines } = gauges;
+    const program = this.bindLit(this.programs.cockpit);
+    program.mat4("uModel", model).vec3("uEye", PILOT_EYE).vec3("uTrack", ship.track).vec3("uSunLocal", [dot(sun, ship.right), dot(sun, ship.up), dot(sun, ship.back)]);
+    program.vec4("uGauge", gauges.energy, gauges.boosting ? 1 : 0, gauges.hull, gauges.speed).vec4("uThrust", ...engines, gauges.airbrake).vec4("uAttitude", gauges.roll, gauges.pitch, gauges.knife, gauges.altitude);
+    for (let i = 0; i < 3; i++) program.vec4(`uRoad[${i}]`, road[i * 4], road[i * 4 + 1], road[i * 4 + 2], road[i * 4 + 3]);
+    gl.bindVertexArray(this.cockpit.vao);
+    gl.drawElements(gl.TRIANGLES, this.cockpit.count, gl.UNSIGNED_INT, 0);
+    this.drawCalls += 1;
+  }
+
+  /** Lớp kính chắn gió nằm trước mọi thứ bên ngoài, nên được phủ lên sau cùng. */
+          drawWindshield(state            , targets         , models                )       {
+    const player = state.ships[0];
+    if (!player?.cockpit || player.hidden) return;
+    const gl = this.gl;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const { energy, boosting, hull, speed } = player.cockpit;
+    this.bindLit(this.programs.windshield).texture("uSceneDepth", 3, gl.TEXTURE_2D, targets.scene.depth ).mat4("uModel", models[0]).vec3("uEye", PILOT_EYE).vec3("uTrack", player.track).vec4("uGauge", energy, boosting ? 1 : 0, hull, speed);
+    gl.bindVertexArray(this.windshield.vao);
+    gl.drawElements(gl.TRIANGLES, this.windshield.count, gl.UNSIGNED_INT, 0);
+    gl.disable(gl.BLEND);
+    this.drawCalls += 1;
   }
 
           drawSky()       {
@@ -644,6 +715,15 @@ export class Renderer {
 
   // ---------------------------------------------------------------- Hậu kỳ
 
+          drawMotionBlur(targets         )       {
+    const { TEXTURE_2D } = this.gl;
+    const { scene, wide, blurred } = targets;
+    wide.bind();
+    this.fullscreen(this.programs.motionBlurWide.use().texture("uInput", 0, TEXTURE_2D, scene.color).texture("uSceneDepth", 1, TEXTURE_2D, scene.depth ).int("uSamples", this.quality.blurSamples));
+    blurred.bind();
+    this.fullscreen(this.programs.motionBlur.use().texture("uInput", 0, TEXTURE_2D, scene.color).texture("uSceneDepth", 1, TEXTURE_2D, scene.depth ).texture("uWide", 2, TEXTURE_2D, wide.color));
+  }
+
           drawBloom(targets         )       {
     const gl = this.gl;
     let source         = targets.blurred;
@@ -692,17 +772,24 @@ export class Renderer {
           ensureTargets()          {
     const { canvas } = this;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    let width = Math.max(320, Math.round(canvas.clientWidth * ratio));
-    let height = Math.max(180, Math.round(canvas.clientHeight * ratio));
-    const shrink = Math.min(1, Math.sqrt(this.quality.maxPixels / (width * height))) * this.resolutionScale;
-    width = Math.round((width * shrink) / 2) * 2;
-    height = Math.round((height * shrink) / 2) * 2;
-    if (this.targets && this.targets.width === width && this.targets.height === height) return this.targets;
-    this.targets?.dispose();
-    canvas.width = width;
-    canvas.height = height;
+    const fullWidth = Math.max(320, Math.round(canvas.clientWidth * ratio));
+    const fullHeight = Math.max(180, Math.round(canvas.clientHeight * ratio));
+    const shrink = Math.min(1, Math.sqrt(this.quality.maxPixels / (fullWidth * fullHeight)));
+    const even = (size        )         => Math.round(size / 2) * 2;
+    // Khung vẽ giữ nguyên cỡ, chỉ phần dựng cảnh nhỏ lại khi máy không theo kịp. Bước cuối phóng lên và làm nét.
+    const outputWidth = even(fullWidth * shrink);
+    const outputHeight = even(fullHeight * shrink);
+    if (canvas.width !== outputWidth || canvas.height !== outputHeight) {
+      canvas.width = outputWidth;
+      canvas.height = outputHeight;
+    }
+    const width = even(outputWidth * this.resolutionScale);
+    const height = even(outputHeight * this.resolutionScale);
     // Màn hình Retina có điểm ảnh rất nhỏ, nên khử răng cưa 2 lần đã mịn như 4 lần ở màn hình thường.
-    const samples = ratio >= 1.5 ? Math.min(2, this.quality.samples) : this.quality.samples;
+    const wanted = ratio >= 1.5 ? Math.min(2, this.quality.samples) : this.quality.samples;
+    const samples = !this.swift ? wanted : wanted > 2 ? 2 : 0;
+    if (this.targets && this.targets.width === width && this.targets.height === height && this.targets.samples === samples) return this.targets;
+    this.targets?.dispose();
     this.targets = new Targets(this.gl, width, height, samples);
     return this.targets;
   }
@@ -711,10 +798,12 @@ export class Renderer {
 class Targets {
            width        ;
            height        ;
+           samples        ;
            multisample                          ;
            scene        ;
            sceneColorOnly                  ;
            copy        ;
+           wide        ;
            blurred        ;
            bloom           = [];
            rays        ;
@@ -725,6 +814,7 @@ class Targets {
     this.gl = gl;
     this.width = width;
     this.height = height;
+    this.samples = samples;
     this.multisample = samples > 0 ? new MultisampleTarget(gl, width, height, samples) : null;
     this.scene = new Target(gl, width, height, { depth: true });
     // Nước cần đọc độ sâu của cảnh, nên phải vẽ vào framebuffer chỉ có màu.
@@ -732,8 +822,10 @@ class Targets {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneColorOnly);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.scene.color, 0);
     this.copy = new Target(gl, width, height, { alpha: false });
-    this.blurred = new Target(gl, width, height);
-    for (let i = 0, w = width / 2, h = height / 2; i < BLOOM_LEVELS && Math.min(w, h) > 4; i++, w /= 2, h /= 2) this.bloom.push(new Target(gl, w, h, { alpha: false }));
+    this.wide = new Target(gl, width / 2, height / 2, { alpha: false });
+    this.blurred = new Target(gl, width, height, { alpha: false });
+    // Quầng sáng vốn mờ nên bắt đầu ngay từ một phần tư độ phân giải.
+    for (let i = 0, w = width / 4, h = height / 4; i < BLOOM_LEVELS && Math.min(w, h) > 4; i++, w /= 2, h /= 2) this.bloom.push(new Target(gl, w, h, { alpha: false }));
     this.rays = new Target(gl, width / 3, height / 3, { alpha: false });
     this.ldr = new Target(gl, width, height, { hdr: false });
   }
@@ -743,6 +835,7 @@ class Targets {
     this.scene.dispose();
     this.gl.deleteFramebuffer(this.sceneColorOnly);
     this.copy.dispose();
+    this.wide.dispose();
     this.blurred.dispose();
     this.bloom.forEach((b) => b.dispose());
     this.rays.dispose();

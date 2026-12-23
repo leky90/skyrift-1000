@@ -78,6 +78,8 @@ float cloudField(vec2 p) {
   return fbm(p + warp * 1.4, 6);
 }
 vec3 ridgeLayer(vec3 color, vec3 d, float freq, float height, float haze, float seed) {
+  // Đỉnh núi không bao giờ cao hơn mức này, nên phần trời phía trên khỏi phải tính.
+  if (d.y > height * 1.65 + 0.0025) return color;
   float az = atan(d.x, -d.z);
   float n = fbm(vec2(az * freq + seed, seed * 1.7), 5);
   float spikes = pow(1.0 - abs(vnoise(vec2(az * freq * 2.3 + seed * 3.0, 4.2)) * 2.0 - 1.0), 2.0);
@@ -133,12 +135,14 @@ vec3 skyFull(vec3 d) {
     vec2 p = d.xz / (d.y + 0.09) * 0.62 + uCam.w * 0.0045;
     float n = cloudField(p);
     float cover = smoothstep(0.62 - uHorizon.w * 0.34, 0.92 - uHorizon.w * 0.2, n);
-    float thick = smoothstep(0.5, 0.95, n);
-    float toward = cloudField(p + uSun.xz * 0.16);
-    float edge = sat(0.55 + (n - toward) * 2.6);
-    vec3 lit = uSunColor.rgb * (0.16 + 0.34 * edge + 0.5 * pow(max(mu, 0.0), 10.0));
-    vec3 cloud = mix(lit + uHorizon.rgb * 0.45, uZenith.rgb * 0.8 + uHorizon.rgb * 0.25, thick * 0.55);
-    c = mix(c, cloud, cover * smoothstep(0.015, 0.16, d.y) * 0.88);
+    if (cover > 0.0) {
+      float thick = smoothstep(0.5, 0.95, n);
+      float toward = cloudField(p + uSun.xz * 0.16);
+      float edge = sat(0.55 + (n - toward) * 2.6);
+      vec3 lit = uSunColor.rgb * (0.16 + 0.34 * edge + 0.5 * pow(max(mu, 0.0), 10.0));
+      vec3 cloud = mix(lit + uHorizon.rgb * 0.45, uZenith.rgb * 0.8 + uHorizon.rgb * 0.25, thick * 0.55);
+      c = mix(c, cloud, cover * smoothstep(0.015, 0.16, d.y) * 0.88);
+    }
   }
   // Ba lớp núi xa chìm dần vào sương.
   if (uGround.w > 0.001) {
@@ -222,6 +226,8 @@ float shadowTap(vec3 c, float layer, float radius) {
   for (int i = 0; i < 6; i++) s += texture(uShadowMap, vec4(c.xy + r * taps[i] * radius, layer, c.z));
   return s / 6.0;
 }
+/** Mặt quay lưng về phía mặt trời thì nắng không tới được, nên khỏi đọc bản đồ bóng đổ. */
+bool facesSun(vec3 n) { return dot(n, uSun.xyz) > 0.0; }
 float sunShadow(vec3 rel, vec3 n) {
   if (uSun.w < 0.01) return 0.0;
   float slope = 1.0 - sat(dot(n, uSun.xyz));
@@ -244,6 +250,18 @@ export const LIGHTING = `
 float ggx(float nh, float a) { float a2 = a * a; float d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d + 1e-5); }
 struct Surf { vec3 albedo; vec3 n; float rough; float metal; float ao; float through; };
 vec3 toTunnel(vec3 v) { return vec3(dot(v, uTunnelRight.xyz), v.y, dot(v, uTunnelFwd.xyz)); }
+vec3 skyAmbient() { return mix(uHorizon.rgb, uZenith.rgb, 0.45) * 1.05 + uSunColor.rgb * 0.022; }
+/** Ánh sáng môi trường: trời ở trên, đất hắt lên từ dưới. */
+vec3 hemisphere(vec3 n, float ao) {
+  float up = n.y * 0.5 + 0.5;
+  return mix(uGround.rgb * 0.62, skyAmbient(), up * up * (3.0 - 2.0 * up)) * ao;
+}
+/** Luồng phản lực của tàu hắt sáng xuống mặt đất và vách đá. */
+vec3 engineGlow(vec3 n, vec3 rel) {
+  vec3 e = uEngine.xyz - rel;
+  float ed = dot(e, e);
+  return uEngineColor.rgb * uEngine.w * sat(dot(n, e / sqrt(ed + 0.01)) * 0.8 + 0.2) / (1.0 + ed * 0.09);
+}
 vec3 shade(Surf m, vec3 rel, float shadow, vec3 track) {
   vec3 v = normalize(-rel);
   vec3 n = m.n;
@@ -262,13 +280,10 @@ vec3 shade(Surf m, vec3 rel, float shadow, vec3 track) {
   float vis = 0.25 / mix(nv * max(nl, 0.0), 1.0, 0.35 + a * 0.5);
   vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
   vec3 direct = uSunColor.rgb * shadow * (diffuse * (wrap + back) + f * ggx(nh, a) * vis * sat(nl) * PI * 0.32);
-  // Ánh sáng môi trường: trời ở trên, đất hắt lên từ dưới.
   float outside = 1.0 - uFogShape.z;
-  float up = n.y * 0.5 + 0.5;
-  vec3 skyAmb = mix(uHorizon.rgb, uZenith.rgb, 0.45) * 1.05 + uSunColor.rgb * 0.022;
-  vec3 amb = mix(uGround.rgb * 0.62, skyAmb, up * up * (3.0 - 2.0 * up)) * m.ao;
+  vec3 amb = hemisphere(n, m.ao);
   float specAo = sat(pow(nv + m.ao, 1.0 + a * 4.0) - 1.0 + m.ao);
-  vec3 env = mix(skyBase(r), skyAmb * 0.8, sat(m.rough * 1.25)) * specAo;
+  vec3 env = mix(skyBase(r), skyAmbient() * 0.8, sat(m.rough * 1.25)) * specAo;
   vec3 c = direct + (diffuse * amb + fres * env) * outside;
   // Đèn hầm.
   if (uFogShape.z > 0.01) {
@@ -276,11 +291,7 @@ vec3 shade(Surf m, vec3 rel, float shadow, vec3 track) {
     vec3 spec = m.rough < 0.75 ? tunnelReflect(track, toTunnel(r)) * (1.0 - m.rough) : vec3(0.0);
     c += uFogShape.z * m.ao * (diffuse * tunnelDiffuse(track, tn) + fres * (spec + tunnelHue(track.z) * 0.10));
   }
-  // Luồng phản lực của tàu hắt sáng xuống mặt đất và vách đá.
-  vec3 e = uEngine.xyz - rel;
-  float ed = dot(e, e);
-  c += diffuse * uEngineColor.rgb * uEngine.w * sat(dot(n, e / sqrt(ed + 0.01)) * 0.8 + 0.2) / (1.0 + ed * 0.09);
-  return c;
+  return c + diffuse * engineGlow(n, rel);
 }
 `;
 

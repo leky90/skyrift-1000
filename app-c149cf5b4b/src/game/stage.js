@@ -1,18 +1,26 @@
 // Nối trạng thái cuộc đua với bộ dựng hình: tính tư thế tàu, camera, ánh sáng rồi vẽ một khung hình.
 import { add, clamp, cross, damp, dot, normalize, saturate, scale, smoothstep, sub,           } from "@/engine/math.js";
+import { CRUISE_SPEED,           } from "@/game/ship.js";
 import { CameraRig,                                 shipPose } from "@/game/camera.js";
 import { FlightEffects } from "@/game/effects.js";
                                                       
 import { environmentAt } from "@/render/environment.js";
-                                                                         
+                                                                                        
                                               
-import { TUNNEL } from "@/world/track.js";
+import { TRACK_LENGTH, TUNNEL } from "@/world/track.js";
 
 /** Đối thủ bám phía sau trong khoảng này thì hiện trong cảnh nhìn về phía sau. */
 const REAR_RIVALS = 700;
 const PLAYER_PLUME       = [0.35, 0.62, 1.6];
 const BOOST_PLUME       = [0.75, 0.55, 2.1];
 const RIVAL_PLUMES         = [[1.8, 0.55, 0.25], [0.35, 1.5, 0.7], [1.5, 0.4, 1.4], [1.6, 1.1, 0.3], [0.4, 1.1, 1.5]];
+
+/** cockpit là nhìn từ ghế phi công, chase là bám đuôi, cinematic là chuỗi góc quay ở màn hình chờ. */
+                                                          
+
+/** Màn hình trong khoang lái vẽ đoạn đường dài chừng này mét phía trước, chia thành 12 mốc. */
+const ROAD_REACH = 620;
+const ROAD_MARKS = 12;
 
 export class Stage {
            rig = new CameraRig();
@@ -28,6 +36,8 @@ export class Stage {
           tint       = [0, 0, 0];
           glitch = 0;
           cut = true;
+  /** Góc nhìn đang dùng thật. Có thể khác góc người chơi chọn, vì lúc tàu nổ thì hình chuyển ra ngoài. */
+  view            = "cinematic";
   fade = 1;
   /** Nơi nhận cảnh phía sau tàu, hoặc null khi không ai xem. */
   rearView                          = null;
@@ -120,8 +130,16 @@ export class Stage {
     return { x: width / 2 + (dot(rel, right) / depth) * focal, y: height / 2 - (dot(rel, up) / depth) * focal, depth };
   }
 
-  draw(race      , view                       , dt        , moving         )       {
+  draw(race      , wantedView           , dt        , moving         )       {
     const { ship } = race;
+    const view = wantedView === "cockpit" && ship.wrecked > 0 ? "chase" : wantedView;
+    if (view !== this.view) {
+      this.view = view;
+      this.cut = true;
+      const { shake, kick } = this.rig;
+      this.rig.reset(ship);
+      Object.assign(this.rig, { shake, kick });
+    }
     this.clock += dt;
     const lead = moving ? race.remainder : 0;
     const s = ship.s + ship.speed * lead;
@@ -139,6 +157,7 @@ export class Stage {
     this.pose = pose;
     let camera            ;
     if (view === "chase") camera = this.rig.chase(ship, s, this.track, dt);
+    else if (view === "cockpit") camera = this.rig.cockpit(ship, pose, s, this.track, dt);
     else {
       const shot = this.rig.cinematic(ship, s, this.track, dt, narrowness(race, s));
       camera = shot.pose;
@@ -159,32 +178,51 @@ export class Stage {
     const plume = ship.boosting ? BOOST_PLUME : PLAYER_PLUME;
     const sideways = this.track.frame(s).right;
     const engineBalance = (side        )         => (ship.airbrake * side > 0 ? 1 - 0.85 * Math.abs(ship.airbrake) : 1 + 0.3 * Math.abs(ship.airbrake));
+    const balance       = [1 - 0.25 * Math.abs(ship.airbrake), engineBalance(-1), engineBalance(1)];
     const ships             = [{
       ...pose, livery: 0.02, thrust: this.thrust * (0.95 + Math.random() * 0.1), flash: this.flash,
       plumeReach: 1 - 0.5 * smoothstep(0.9, 1.45, Math.abs(ship.roll)),
       // Vách khe chỉ cách luồng lửa một hai mét, nên phải dịu bớt để đá còn giữ được màu thật.
       glow: 1 - 0.88 * enclosure(race, s, u),
-      balance: [1 - 0.25 * Math.abs(ship.airbrake), engineBalance(-1), engineBalance(1)],
+      balance,
       bend: add(scale(sideways, clamp(ship.sideSpeed * 0.0042, -0.2, 0.2)), [0, clamp(ship.climbSpeed * 0.004, -0.12, 0.12), 0]),
       plumeColor: plume, track: [u, h, s], hidden: ship.wrecked > 0,
+      cockpit: view === "cockpit" ? this.gauges(ship, pose, s, balance) : null,
     }];
     race.rivals.forEach((r, i) => {
       const gap = r.s - camera.s;
       if (gap < (this.rearView ? -REAR_RIVALS : -30) || gap > 1500) return;
       const rs = r.s + r.speed * lead;
       const p = shipPose(this.track, rs, r.u, r.h, { roll: clamp(r.bank * 1.05 + this.track.at(this.track.curvature, rs) * 260, -1.3, 1.3), side: r.bank * 40, climb: 0, speed: r.speed }, this.clock, i + 1);
-      ships.push({ ...p, livery: r.livery, thrust: r.speed < 5 ? 0.18 : r.boosting ? 1.05 : 0.72, balance: [1, 1, 1], plumeReach: 1, glow: 1, flash: 0, bend: scale(this.track.frame(rs).right, r.bank * 0.12), plumeColor: RIVAL_PLUMES[i], track: [r.u, r.h, rs], hidden: false });
+      ships.push({ ...p, livery: r.livery, thrust: r.speed < 5 ? 0.18 : r.boosting ? 1.05 : 0.72, balance: [1, 1, 1], plumeReach: 1, glow: 1, flash: 0, bend: scale(this.track.frame(rs).right, r.bank * 0.12), plumeColor: RIVAL_PLUMES[i], track: [r.u, r.h, rs], hidden: false, cockpit: null });
     });
 
     this.renderer.render({
       camera, environment: env, shipFrame: this.track.frame(s), ships, time: this.clock, dt,
-      blur: (view === "chase" ? 0.72 : 0.5) * this.blur,
+      blur: (view === "cinematic" ? 0.5 : 0.72) * this.blur,
       aberration: 0.006 + (ship.boosting ? 0.007 : 0) + this.rig.shake * 0.025 + this.rig.kick * 0.012,
       impact: { color: this.tint, glitch: this.glitch },
       fade: this.fade, cut: this.cut,
       rear: this.rearView ? { camera: rearCamera(pose, s), show: this.rearView } : null,
     });
     this.cut = false;
+  }
+
+  /** Số liệu cho các đồng hồ trong khoang lái. */
+          gauges(ship      , pose          , s        , balance      )                {
+    const { track } = this;
+    // Vẽ đoạn đường như nhìn trên bản đồ: chỉ lấy độ lệch theo phương ngang so với hướng của đường tại chỗ tàu.
+    const { right } = track.frame(s);
+    const road = Array.from({ length: ROAD_MARKS }, (_, i) => {
+      const at = Math.min(s + (i / (ROAD_MARKS - 1)) * ROAD_REACH, TRACK_LENGTH);
+      return dot(sub(track.toWorld(at, track.at(track.freeLane, at), 0), pose.position), right);
+    });
+    return {
+      energy: ship.energy, boosting: ship.boosting, hull: ship.hull,
+      speed: saturate(ship.speed / (CRUISE_SPEED * 1.3)), altitude: saturate(ship.h / track.at(track.ceiling, ship.s)),
+      engines: [this.thrust * balance[1], this.thrust * balance[0], this.thrust * balance[2]],
+      airbrake: ship.airbrake, roll: ship.roll, pitch: Math.asin(clamp(-pose.back[1], -1, 1)), knife: smoothstep(0.9, 1.45, Math.abs(ship.roll)), road,
+    };
   }
 }
 

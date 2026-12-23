@@ -1,7 +1,8 @@
-// Camera bám đuôi khi đua và camera điện ảnh ở màn hình chờ.
-import { add, clamp, damp, lerp, normalize, rotateAround, saturate, scale, smoothstep, sub,           } from "@/engine/math.js";
+// Camera bám đuôi, camera trong buồng lái và camera điện ảnh ở màn hình chờ.
+import { add, clamp, damp, dot, lerp, normalize, rotateAround, saturate, scale, smoothstep, sub,           } from "@/engine/math.js";
 import { noise1 } from "@/engine/noise.js";
 import { CRUISE_SPEED,           } from "@/game/ship.js";
+import { PILOT_EYE } from "@/world/cockpit-model.js";
                                               
 
                              
@@ -13,6 +14,8 @@ import { CRUISE_SPEED,           } from "@/game/ship.js";
  
 
 const DEGREES = Math.PI / 180;
+/** Phi công giữ đầu thẳng bớt chừng này phần góc nghiêng của tàu, để đường chân trời đỡ chao. */
+const HEAD_LEVEL = 0.16;
 
 export class CameraRig {
   shake = 0;
@@ -28,6 +31,10 @@ export class CameraRig {
           clock = 0;
           shot = 0;
           shotTime = 0;
+  /** Hướng nhìn và độ xê dịch của đầu phi công, tính theo trục của tàu. */
+          headTurn = 0;
+          headTilt = 0;
+          sway       = [0, 0, 0];
 
   reset(ship      )       {
     this.u = ship.u;
@@ -38,6 +45,10 @@ export class CameraRig {
     this.kick = 0;
     this.distance = 10.5;
     this.tight = 0;
+    this.headTurn = 0;
+    this.headTilt = 0;
+    this.sway = [0, 0, 0];
+    this.fov = 60;
   }
 
   chase(ship      , s        , track       , dt        )             {
@@ -71,6 +82,41 @@ export class CameraRig {
     const wanted = 56 + 17 * smoothstep(0.1, 1, pace) + (ship.boosting ? 9 : 0) + this.kick * 7;
     this.fov = damp(this.fov, wanted, 3.6, dt);
     return { position, forward, up, fov: this.fov * DEGREES, s: from };
+  }
+
+  /** Mắt phi công: gắn cứng với tàu, chỉ đầu là liếc vào phía trong cua, giật lùi khi tăng tốc và rung theo máy. */
+  cockpit(ship      , pose          , s        , track       , dt        )             {
+    this.clock += dt;
+    this.shake = damp(this.shake, 0, 3.4, dt);
+    this.kick = damp(this.kick, 0, 2.4, dt);
+    const pace = saturate(ship.speed / CRUISE_SPEED);
+    const nose = scale(pose.back, -1);
+
+    // Nhìn tới chỗ đường bay sẽ đi qua, nhưng không quay đầu quá xa khỏi mũi tàu.
+    const ahead = s + 34 + 46 * pace;
+    const target = track.toWorld(ahead, lerp(ship.u + ship.sideSpeed * 0.16, track.at(track.freeLane, ahead), 0.45), ship.h + ship.climbSpeed * 0.12);
+    const toward = normalize(sub(target, pose.position));
+    this.headTurn = damp(this.headTurn, clamp(dot(toward, pose.right) * 0.6, -0.2, 0.2), 6, dt);
+    this.headTilt = damp(this.headTilt, clamp(dot(toward, pose.up) * 0.5, -0.12, 0.12), 6, dt);
+
+    const lean = [clamp(-ship.sideSpeed * 0.0009, -0.05, 0.05), clamp(-ship.climbSpeed * 0.0014, -0.035, 0.035), (ship.boosting ? 0.045 : 0) + this.kick * 0.035];
+    this.sway = [damp(this.sway[0], lean[0], 5, dt), damp(this.sway[1], lean[1], 5, dt), damp(this.sway[2], lean[2], 5, dt)];
+    const t = this.clock * 23;
+    const buzz = 0.0011 * pace ** 2 + (ship.boosting ? 0.0032 : 0) + this.shake * 0.02;
+    const seat       = [
+      PILOT_EYE[0] + this.sway[0] + noise1(t, 65) * buzz * 1.6,
+      PILOT_EYE[1] + this.sway[1] + noise1(t, 66) * buzz * 2.2,
+      PILOT_EYE[2] + this.sway[2],
+    ];
+    const position = add(pose.position, add(add(scale(pose.right, seat[0]), scale(pose.up, seat[1])), scale(pose.back, seat[2])));
+    const forward = normalize(add(nose, add(scale(pose.right, this.headTurn + noise1(t, 61) * buzz), scale(pose.up, this.headTilt + noise1(t, 62) * buzz))));
+    const level = rotateAround(pose.up, forward, -ship.roll * HEAD_LEVEL + noise1(t * 0.8, 64) * buzz * 1.4);
+    // Đưa trục đứng về vuông góc với hướng nhìn, vì đầu đã liếc khỏi mũi tàu.
+    const up = normalize(sub(level, scale(forward, dot(level, forward))));
+
+    const wanted = 60 + 10 * smoothstep(0.1, 1, pace) + (ship.boosting ? 6 : 0) + this.kick * 5;
+    this.fov = damp(this.fov, wanted, 3.6, dt);
+    return { position, forward, up, fov: this.fov * DEGREES, s: s - PILOT_EYE[2] };
   }
 
   /** Chuỗi góc quay tự đổi sau vài giây cho màn hình chờ. narrow bằng 1 khi tàu ở gần khe hẹp: camera lùi ra ngay sau đuôi. */

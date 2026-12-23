@@ -1,6 +1,7 @@
 // Mô hình phi thuyền dựng bằng code. Mũi tàu hướng về -z, x sang phải, y lên trên. Đơn vị là mét.
 import { lerp, smoothstep,           } from "@/engine/math.js";
 import {                MeshBuilder } from "@/engine/mesh.js";
+import { PILOT_EYE } from "@/world/cockpit-model.js";
 
 /** Loại bề mặt mà shader của tàu hiểu. */
 const SKIN = { paint: 0, metal: 1, glass: 2 }         ;
@@ -100,24 +101,75 @@ function nozzle(m             , center      , radius        )       {
   }
 }
 
+/** Thân chính: mũi nhọn thấp, phình ở buồng lái, thắt lại trước động cơ. */
+const BODY            = [
+  { z: -6.4, y: -0.12, w: 0.05, h: 0.04, n: 2 },
+  { z: -5.2, y: -0.08, w: 0.34, h: 0.16, n: 2.2 },
+  { z: -3.6, y: 0.0, w: 0.62, h: 0.32, n: 2.5 },
+  { z: -1.8, y: 0.08, w: 0.92, h: 0.5, n: 2.8 },
+  { z: 0.2, y: 0.14, w: 1.12, h: 0.6, n: 3 },
+  { z: 2.0, y: 0.14, w: 1.0, h: 0.62, n: 2.8 },
+  { z: 3.5, y: 0.12, w: 0.76, h: 0.7, n: 2.2 },
+];
+
+const painted = (m             )              => m.paint({ color: [1, 1, 1], layer: SKIN.paint, rough: 0.3, metal: 0.5, glow: 0 });
+
+/** Cánh mũi hai nhánh bên phải, tạo dáng càng cua. */
+function canard(m             )       {
+  painted(m);
+  wing(m, [0.35, -0.06, -4.4], [0.6, -0.04, -2.4], [1.55, -0.2, -4.7], [1.5, -0.2, -3.7], 0.07, 0.03);
+  m.paint({ color: [0.4, 0.4, 0.424], layer: SKIN.metal, rough: 0.3, metal: 0.95, glow: 0 });
+  m.beam([1.5, -0.2, -5.6], [1.52, -0.2, -3.6], 0.045, 0.07);
+  m.paint({ color: [0.2, 0.85, 1], layer: SKIN.metal, rough: 0.5, metal: 0, glow: 0.2 });
+  m.box([1.5, -0.2, -5.62], [0.05, 0.03, 0.05]);
+}
+
+/**
+ * Mặt cắt mũi tàu nhìn từ ghế phi công, t = 0 ở đầu mũi. Thân thật nhìn dọc từ sau tới chỉ còn là một vòm tròn, nên ở đây
+ * chiều rộng và chiều cao được tính theo góc nhìn từ mắt, để đường viền thành hình mũi nhọn thuôn đều.
+ */
+function noseAt(t        )          {
+  const ahead = 6.15 - 4.4 * t;
+  const top = PILOT_EYE[1] - (0.176 + 0.086 * t) * ahead;
+  const w = (0.004 + 0.21 * t ** 0.9) * ahead;
+  const h = w * 0.7 + 0.02;
+  return { z: PILOT_EYE[2] - ahead, y: top - h, w, h, n: 2 + 0.6 * t };
+}
+
+/** Phần mũi tàu nhìn thấy được qua kính. Từ mặt bảng đồng hồ trở về sau thì khoang lái đã che hết. */
+export function buildNose()           {
+  const m = new MeshBuilder();
+  const surface = (sides        , from        , to        , lift        )       => m.grid(sides, 30, from === 0 && to === 2, (i, j) => {
+    const s = noseAt(j / 30);
+    const angle = lerp(from, to, i / sides) * Math.PI;
+    const c = Math.cos(angle);
+    const q = Math.sin(angle);
+    const k = Math.pow(Math.abs(c) ** s.n + Math.abs(q) ** s.n, -1 / s.n);
+    return [c * k * s.w, s.y + q * k * s.h + lift, s.z];
+  });
+  painted(m);
+  surface(36, 0, 2, 0);
+  // Dải sơn đen mờ chạy giữa mũi, để nắng không hắt ngược vào mắt phi công.
+  m.paint({ color: [0.016, 0.017, 0.02], layer: SKIN.metal, rough: 0.82, metal: 0.05, glow: 0 });
+  surface(12, 0.33, 0.67, 0.008);
+  // Que đo gió ở đầu mũi.
+  m.paint({ color: [0.3, 0.3, 0.32], layer: SKIN.metal, rough: 0.35, metal: 0.95 });
+  m.tube([[0, -0.05, -6.35], [0, -0.05, -7.2]], (t) => 0.02 - 0.013 * t, 10);
+  const [v0, i0] = m.mark;
+  canard(m);
+  m.mirrorFrom(v0, i0);
+  return m.build();
+}
+
 export function buildShip()           {
   const m = new MeshBuilder();
-  const paint = ()              => m.paint({ color: [1, 1, 1], layer: SKIN.paint, rough: 0.3, metal: 0.5, glow: 0 });
+  const paint = ()              => painted(m);
   const carbon = (tone = 0.03)              => m.paint({ color: [tone, tone, tone * 1.15], layer: SKIN.metal, rough: 0.46, metal: 0.55, glow: 0 });
   const metal = (tone = 0.32)              => m.paint({ color: [tone, tone, tone * 1.06], layer: SKIN.metal, rough: 0.3, metal: 0.95, glow: 0 });
   const glow = (color      , power        )              => m.paint({ color, layer: SKIN.metal, rough: 0.5, metal: 0, glow: power });
 
-  // Thân chính: mũi nhọn thấp, phình ở buồng lái, thắt lại trước động cơ.
   paint();
-  hull(m, 0, [
-    { z: -6.4, y: -0.12, w: 0.05, h: 0.04, n: 2 },
-    { z: -5.2, y: -0.08, w: 0.34, h: 0.16, n: 2.2 },
-    { z: -3.6, y: 0.0, w: 0.62, h: 0.32, n: 2.5 },
-    { z: -1.8, y: 0.08, w: 0.92, h: 0.5, n: 2.8 },
-    { z: 0.2, y: 0.14, w: 1.12, h: 0.6, n: 3 },
-    { z: 2.0, y: 0.14, w: 1.0, h: 0.62, n: 2.8 },
-    { z: 3.5, y: 0.12, w: 0.76, h: 0.7, n: 2.2 },
-  ], 36, 44);
+  hull(m, 0, BODY, 36, 44);
 
   // Buồng lái bằng kính sẫm và khung viền.
   m.paint({ color: [0.012, 0.016, 0.022], layer: SKIN.glass, rough: 0.06, metal: 0.1, glow: 0 });
@@ -149,12 +201,7 @@ export function buildShip()           {
   // Cánh chính vuốt về sau, hơi cụp xuống rồi nối vào động cơ đầu cánh.
   paint();
   wing(m, [0.7, 0.12, -1.7], [0.8, 0.1, 2.5], [3.0, -0.08, 0.3], [3.0, -0.08, 2.7], 0.2, 0.1);
-  // Cánh mũi hai nhánh tạo dáng càng cua.
-  wing(m, [0.35, -0.06, -4.4], [0.6, -0.04, -2.4], [1.55, -0.2, -4.7], [1.5, -0.2, -3.7], 0.07, 0.03);
-  metal(0.4);
-  m.beam([1.5, -0.2, -5.6], [1.52, -0.2, -3.6], 0.045, 0.07);
-  glow([0.2, 0.85, 1], 0.2);
-  m.box([1.5, -0.2, -5.62], [0.05, 0.03, 0.05]);
+  canard(m);
 
   // Hai vây lưng choãi ra hai bên.
   wing(m, [0.34, 0.72, 2.0], [0.34, 0.72, 3.7], [0.86, 1.55, 3.2], [0.84, 1.5, 4.0], 0.055, 0.02);

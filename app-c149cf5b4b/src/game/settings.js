@@ -3,10 +3,16 @@ import {                BACKDROPS } from "@/camera/backdrops.js";
 import {            SUITS } from "@/camera/suit.js";
                                                         
 
+/** Nhìn từ phía sau tàu hay từ ghế phi công. */
+                                            
+
+export const VIEWPOINT_NAMES                            = { chase: "phía sau tàu", cockpit: "trong buồng lái" };
+
 /** Vị trí ô camera nhỏ trên màn hình, hoặc ẩn hình nhưng vẫn lái bằng tay. */
                                                      
 
                            
+                       
                        
                
                   
@@ -23,7 +29,7 @@ import {            SUITS } from "@/camera/suit.js";
                         
  
 
-export const DEFAULT_SETTINGS           = { quality: "high", blur: 1, effects: 0.9, music: 0.6, sensitivity: 1, assist: true, cameraView: "right", backdrop: "blur", skeleton: true, suit: "off", practiceSpeed: 0.6 };
+export const DEFAULT_SETTINGS           = { quality: "high", viewpoint: "chase", blur: 1, effects: 0.9, music: 0.6, sensitivity: 1, assist: true, cameraView: "right", backdrop: "blur", skeleton: true, suit: "off", practiceSpeed: 0.6 };
 
 const SETTINGS_KEY = "skyrift.settings";
 const BEST_KEY = "skyrift.best";
@@ -51,6 +57,7 @@ export function loadSettings()           {
     if (typeof saved[key] === typeof settings[key]) Object.assign(settings, { [key]: saved[key] });
   }
   if (!["high", "medium", "low"].includes(settings.quality)) settings.quality = "high";
+  if (!["chase", "cockpit"].includes(settings.viewpoint)) settings.viewpoint = "chase";
   if (!["left", "right", "hidden"].includes(settings.cameraView)) settings.cameraView = "right";
   if (!BACKDROPS.includes(settings.backdrop)) settings.backdrop = DEFAULT_SETTINGS.backdrop;
   if (!SUITS.includes(settings.suit)) settings.suit = DEFAULT_SETTINGS.suit;

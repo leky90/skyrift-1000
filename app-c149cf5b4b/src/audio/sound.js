@@ -42,6 +42,10 @@ import { Music } from "@/audio/music.js";
                              
  
 
+/** Tần số cao nhất còn nghe rõ khi ở ngoài trời và khi ngồi trong khoang lái, tính bằng Hz. */
+const OPEN_AIR = 20_000;
+const CABIN_AIR = 1400;
+
 export class Sound {
            context                  ;
            music       ;
@@ -49,6 +53,9 @@ export class Sound {
                    effects          ;
                    musicBus          ;
                    wet          ;
+  /** Mọi tiếng từ bên ngoài đi qua đây, để nghe ù đi khi ngồi trong khoang kín. */
+                   cabin                  ;
+          inCabin = false;
                    noise             ;
                    brown             ;
                    engine              ;
@@ -91,6 +98,11 @@ export class Sound {
     this.effects.connect(this.wet);
     this.wet.connect(hall).connect(this.master);
 
+    this.cabin = c.createBiquadFilter();
+    this.cabin.type = "lowpass";
+    this.cabin.frequency.value = OPEN_AIR;
+    this.cabin.Q.value = 0.4;
+    this.cabin.connect(this.effects);
     this.engine = this.buildEngine();
     this.music = new Music(c, this.musicBus, this.noise);
   }
@@ -99,6 +111,12 @@ export class Sound {
     const t = this.context.currentTime;
     this.effects.gain.setTargetAtTime(effects, t, 0.05);
     this.musicBus.gain.setTargetAtTime(music * 1.25, t, 0.05);
+  }
+
+  setCabin(inside         )       {
+    if (inside === this.inCabin) return;
+    this.inCabin = inside;
+    this.cabin.frequency.setTargetAtTime(inside ? CABIN_AIR : OPEN_AIR, this.context.currentTime, 0.08);
   }
 
           loop(buffer             , rate = 1)                        {
@@ -123,7 +141,7 @@ export class Sound {
       n.type = "highpass";
       n.frequency.value = 42;
     });
-    gain.connect(floor).connect(pan).connect(this.effects);
+    gain.connect(floor).connect(pan).connect(this.cabin);
 
     const rumble = node(c.createOscillator(), (n) => {
       n.type = "triangle";
@@ -184,7 +202,7 @@ export class Sound {
       n.Q.value = 0.9;
     });
     const windGain = node(c.createGain(), (n) => (n.gain.value = 0));
-    this.loop(this.noise, 0.62).connect(wind).connect(windGain).connect(this.effects);
+    this.loop(this.noise, 0.62).connect(wind).connect(windGain).connect(this.cabin);
 
     const scrape = node(c.createBiquadFilter(), (n) => {
       n.type = "bandpass";
@@ -192,7 +210,7 @@ export class Sound {
       n.Q.value = 3.5;
     });
     const scrapeGain = node(c.createGain(), (n) => (n.gain.value = 0));
-    this.loop(this.noise, 0.5).connect(scrape).connect(scrapeGain).connect(this.effects);
+    this.loop(this.noise, 0.5).connect(scrape).connect(scrapeGain).connect(this.cabin);
 
     // Tiếng khí xé qua tấm phanh, chỉ nghe ở bên cánh đang phanh.
     const brake = node(c.createBiquadFilter(), (n) => {
@@ -202,7 +220,7 @@ export class Sound {
     });
     const brakeGain = node(c.createGain(), (n) => (n.gain.value = 0));
     const brakePan = c.createStereoPanner();
-    this.loop(this.noise, 0.72).connect(brake).connect(brakeGain).connect(brakePan).connect(this.effects);
+    this.loop(this.noise, 0.72).connect(brake).connect(brakeGain).connect(brakePan).connect(this.cabin);
 
     return { brake, brakeGain, brakePan, gain, rumble, growl, growlFilter, whine, whine2, whineGain, jet, jetGain, burn, burnGain, wind, windGain, pan, scrapeGain };
   }

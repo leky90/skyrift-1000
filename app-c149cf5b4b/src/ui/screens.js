@@ -2,7 +2,7 @@
                                                       
                                              
                                                   
-                                                   
+import {                VIEWPOINT_NAMES,                } from "@/game/settings.js";
 
                                                                                                              
 
@@ -22,6 +22,7 @@
                          
                            
                        
+                            
                          
                                                                                                   
                                          
@@ -64,7 +65,7 @@ export class Screens {
       previous: () => actions.section(-1), next: () => actions.section(1), advance: actions.nextSection,
       slower: () => actions.speed(-1), faster: () => actions.speed(1),
       hands: actions.playHands, keyboard: actions.playKeyboard, resume: actions.resume, restart: actions.restart, home: actions.home,
-      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop, suit: actions.nextSuit, fullscreen: actions.fullscreen,
+      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop, suit: actions.nextSuit, viewpoint: actions.nextViewpoint, fullscreen: actions.fullscreen,
       settings: () => this.toggleSettings(true), close: () => this.toggleSettings(false),
     };
     for (const button of document.querySelectorAll                   ("button[data-action]")) {
@@ -110,6 +111,13 @@ export class Screens {
     find                   ("#set-backdrop").value = this.settings.backdrop;
     find                   ("#set-suit").value = this.settings.suit;
     find("#photo-row").hidden = this.settings.backdrop !== "photo";
+  }
+
+  /** Cập nhật ô chọn và nút ở màn hình tạm dừng khi góc nhìn vừa đổi. */
+  syncViewpoint()       {
+    const { viewpoint } = this.settings;
+    find                   ("#set-viewpoint").value = viewpoint;
+    for (const button of document.querySelectorAll             ("[data-action=viewpoint]")) button.textContent = `Góc nhìn: ${VIEWPOINT_NAMES[viewpoint]}`;
   }
 
   /** Nút toàn màn hình đổi chữ theo trạng thái, và được ẩn khi trình duyệt không hỗ trợ. */
@@ -200,6 +208,13 @@ export class Screens {
       s.quality = quality.value                       ;
       actions.change(s);
     });
+    const viewpoint = find                   ("#set-viewpoint");
+    viewpoint.addEventListener("change", () => {
+      s.viewpoint = viewpoint.value             ;
+      this.syncViewpoint();
+      actions.change(s);
+    });
+    this.syncViewpoint();
     const camera = find                   ("#set-camera");
     camera.value = s.cameraView;
     camera.addEventListener("change", () => {

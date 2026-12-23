@@ -7,7 +7,7 @@ import { hasPhoto, savePhoto } from "@/camera/photo.js";
 import { clamp, damp, smoothstep } from "@/engine/math.js";
 import { Keyboard } from "@/game/keyboard.js";
 import { formatTime, MEDAL_NAMES, Race,                } from "@/game/race.js";
-import { loadBest, loadSettings, saveBest, saveSettings,               } from "@/game/settings.js";
+import { loadBest, loadSettings, saveBest, saveSettings,                VIEWPOINT_NAMES } from "@/game/settings.js";
 import { autopilot } from "@/game/autopilot.js";
 import { describeVerdict } from "@/game/coach-text.js";
 import { buildLessons, demonstrate,                            } from "@/game/lessons.js";
@@ -156,6 +156,7 @@ export class Game {
       },
       nextBackdrop: () => this.changeBackdrop(),
       nextSuit: () => this.changeSuit(),
+      nextViewpoint: () => this.changeViewpoint(),
       fullscreen: () => this.fullscreen.toggle(),
       photo: async (file) => {
         try {
@@ -477,6 +478,7 @@ export class Game {
     } else if (code === "KeyV" && this.mode !== "loading") this.toggleCamera();
     else if (code === "KeyB" && this.mode !== "loading") this.changeBackdrop();
     else if (code === "KeyN" && this.mode !== "loading") this.changeSuit();
+    else if (code === "KeyG" && this.mode !== "loading") this.changeViewpoint();
     else if (code === "KeyF") this.fullscreen.toggle();
     else if (code === "KeyR" && (this.mode === "race" || this.mode === "paused" || this.mode === "results" || this.mode === "review")) this.startRace(this.pilot);
     else if (code === "Enter" && this.mode === "review") this.startRace(this.pilot);
@@ -509,6 +511,14 @@ export class Game {
     this.applySettings(this.settings);
     this.screens.syncCamera();
     this.hud.notice(`ĐỒ PHI CÔNG: ${SUIT_NAMES[this.settings.suit].toLocaleUpperCase("vi")}`, INK.ice);
+  }
+
+  /** Đổi giữa nhìn từ phía sau tàu và ngồi trong buồng lái, kể cả khi đang đua. */
+          changeViewpoint()       {
+    this.settings.viewpoint = this.settings.viewpoint === "chase" ? "cockpit" : "chase";
+    this.applySettings(this.settings);
+    this.screens.syncViewpoint();
+    this.hud.notice(`GÓC NHÌN: ${VIEWPOINT_NAMES[this.settings.viewpoint].toLocaleUpperCase("vi")}`, INK.ice);
   }
 
           changeBackdrop()       {
@@ -556,7 +566,7 @@ export class Game {
     if (this.practice && this.mode === "race") this.coachFlight(events, dt);
     const cinematic = this.mode !== "race" && this.mode !== "paused";
     this.stage.rearView = this.settings.backdrop === "rear" && this.dock.rearVisible ? this.dock.showRear : null;
-    this.stage.draw(this.race, cinematic ? "cinematic" : "chase", step, moving);
+    this.stage.draw(this.race, cinematic ? "cinematic" : this.settings.viewpoint, step, moving);
     if (this.mode === "race" && this.race.phase === "finished") {
       this.finishClock += dt;
       if (this.finishClock > 2.6) this.showResults();
@@ -623,6 +633,7 @@ export class Game {
     if (elapsed <= 0.25) this.fps = damp(this.fps, 1 / elapsed, 2, elapsed);
     this.resolution.sample(elapsed);
     this.renderer.resolutionScale = this.resolution.scale;
+    this.renderer.swift = this.resolution.goal === 120;
   }
 
   // ---------------------------------------------------------------- Sự kiện, âm thanh
@@ -703,6 +714,7 @@ export class Game {
     if (!sound) return;
     const { ship } = race;
     const active = this.mode === "race" && ship.wrecked <= 0;
+    sound.setCabin(this.stage.view === "cockpit");
     this.scraping = Math.max(0, this.scraping - dt);
     const pace = (ship.speed / CRUISE_SPEED) * this.pace;
     const tunnel = ship.s > TUNNEL.start && ship.s < TUNNEL.end;
@@ -750,7 +762,7 @@ export class Game {
       knife: this.mode === "hands" ? yoke.knife : control.knife, roll: this.mode === "hands" ? yoke.angle : ship.roll, charge: ship.charge,
       boosting: this.mode === "race" && ship.boosting, energy: this.mode === "hands" ? this.hold : ship.energy, hull: this.mode === "hands" ? 1 : ship.hull,
       speed: this.mode === "hands" ? 0 : ship.speed * KMH * this.pace, altitude: ship.h,
-      altitudeMax: this.track.at(this.track.ceiling, ship.s), assist: this.settings.assist, hints: this.practice === null,
+      altitudeMax: this.track.at(this.track.ceiling, ship.s), assist: this.settings.assist, attitude: this.stage.view !== "cockpit", hints: this.practice === null,
     }, dt, this.mode === "race" ? 1 : this.mode === "hands" && live ? 1 : this.mode === "paused" ? 0.2 : 0);
 
     if (this.practice && this.mode === "race") this.practiceHud.draw(pen, { practice: this.practice, race, reading: this.reading, pilot: this.pilot, alpha: this.hudAlpha }, (p) => this.stage.project(p, pen.width, pen.height), dt);

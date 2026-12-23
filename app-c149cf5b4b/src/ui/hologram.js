@@ -32,6 +32,8 @@ const FINGERTIPS = new Set([4, 8, 12, 16, 20]);
                    
                       
                   
+                                                                                         
+                    
                                                                                 
                  
  
@@ -75,7 +77,7 @@ export class Hologram {
     this.drawYoke(pen, input);
     this.drawHand(pen, input, input.left, this.left, -1);
     this.drawHand(pen, input, input.right, this.right, 1);
-    this.drawAttitude(pen, input);
+    if (input.attitude) this.drawAttitude(pen, input);
     c.restore();
   }
 

@@ -7,8 +7,36 @@ uniform sampler2D uInput;
 out vec4 oColor;
 `;
 
-/** Làm nhoè theo chuyển động của camera. Thân tàu (alpha = 0) luôn giữ nét. */
-export const MOTION_BLUR = `${HEADER}${FRAME}${NOISE}
+/** Quãng đường một điểm ảnh đã đi trong lúc màn trập mở, tính theo toạ độ ảnh. */
+const VELOCITY = `
+const float LONGEST = 0.085;
+vec2 velocity(vec2 uv, float z) {
+  vec4 p = uInvVP * vec4(vec3(uv, z) * 2.0 - 1.0, 1.0);
+  vec4 q = uPrevVP * vec4(p.xyz / p.w + uCamStep.xyz, 1.0);
+  vec2 vel = (uv - (q.xy / max(q.w, 0.05) * 0.5 + 0.5)) * uCamStep.w;
+  float l = length(vel);
+  return l > LONGEST ? vel * (LONGEST / l) : vel;
+}
+/** Nhiễu có quy luật: các điểm cạnh nhau bù cho nhau, nên lấy trung bình vài điểm là hết hạt. */
+float weave(vec2 pixel) { return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))) - 0.5; }
+vec4 smear(sampler2D image, vec2 uv, vec2 vel, int count, float jitter) {
+  vec4 sum = vec4(0.0);
+  for (int i = 0; i < count; i++) {
+    float t = (float(i) + 0.5 + jitter) / float(count) - 0.5;
+    vec4 s = texture(image, clamp(uv + vel * t * 2.0, 0.001, 0.999));
+    // Thân tàu có alpha = 0 nên không lem vào nền.
+    float w = smoothstep(0.02, 0.9, s.a);
+    sum += vec4(min(s.rgb, vec3(40.0)) * w, w);
+  }
+  return sum;
+}
+`;
+
+/**
+ * Vệt nhoè dài không còn chi tiết nhỏ nào, nên được tính ở nửa độ phân giải. Chỗ thân tàu cũng được lấp bằng nền xung
+ * quanh, để khi phóng lên không có viền tàu lem ra ngoài.
+ */
+export const MOTION_BLUR_WIDE = `${HEADER}${FRAME}${VELOCITY}
 in vec2 vUv;
 uniform sampler2D uInput;
 uniform sampler2D uSceneDepth;
@@ -16,26 +44,43 @@ uniform int uSamples;
 out vec4 oColor;
 void main() {
   vec4 here = texture(uInput, vUv);
-  float z = texture(uSceneDepth, vUv).r;
-  if (here.a < 0.02 || uCamStep.w <= 0.0) { oColor = vec4(here.rgb, 1.0); return; }
-  vec4 p = uInvVP * vec4(vec3(vUv, z) * 2.0 - 1.0, 1.0);
-  vec3 rel = p.xyz / p.w;
-  vec4 q = uPrevVP * vec4(rel + uCamStep.xyz, 1.0);
-  vec2 prev = q.xy / max(q.w, 0.05) * 0.5 + 0.5;
-  vec2 vel = (vUv - prev) * uCamStep.w;
-  float l = length(vel);
-  float limit = 0.085;
-  if (l > limit) vel *= limit / l;
-  if (l * uView.y < 0.6) { oColor = vec4(here.rgb, 1.0); return; }
-  float jitter = hash12(gl_FragCoord.xy) - 0.5;
-  vec3 sum = here.rgb; float weight = 1.0;
-  for (int i = 0; i < uSamples; i++) {
-    float t = (float(i) + 0.5 + jitter) / float(uSamples) - 0.5;
-    vec4 s = texture(uInput, clamp(vUv + vel * t * 2.0, 0.001, 0.999));
-    float w = smoothstep(0.02, 0.9, s.a);
-    sum += min(s.rgb, vec3(40.0)) * w; weight += w;
+  vec2 vel = velocity(vUv, texture(uSceneDepth, vUv).r);
+  float px = length(vel) * uView.y;
+  if (px < 2.0) { oColor = vec4(here.rgb, 1.0); return; }
+  vec4 sum = smear(uInput, vUv, vel, min(uSamples, 5 + int(px * 0.5)), weave(gl_FragCoord.xy));
+  float w = smoothstep(0.02, 0.9, here.a);
+  sum += vec4(min(here.rgb, vec3(40.0)) * w, w);
+  oColor = vec4(sum.a > 0.01 ? sum.rgb / sum.a : here.rgb, 1.0);
+}
+`;
+
+/** Ghép hình: vệt ngắn thì tính ngay ở đây cho nét, vệt dài thì lấy từ bản nửa độ phân giải. Thân tàu luôn giữ nét. */
+export const MOTION_BLUR = `${HEADER}${FRAME}${VELOCITY}
+in vec2 vUv;
+uniform sampler2D uInput;
+uniform sampler2D uSceneDepth;
+uniform sampler2D uWide;
+out vec4 oColor;
+void main() {
+  vec4 here = texture(uInput, vUv);
+  oColor = vec4(here.rgb, 1.0);
+  if (here.a < 0.02 || uCamStep.w <= 0.0) return;
+  vec2 vel = velocity(vUv, texture(uSceneDepth, vUv).r);
+  float px = length(vel) * uView.y;
+  if (px < 0.6) return;
+  float wide = smoothstep(3.0, 5.5, px);
+  vec3 c = vec3(0.0);
+  if (wide < 1.0) {
+    vec4 sum = smear(uInput, vUv, vel, 5, weave(gl_FragCoord.xy)) + vec4(here.rgb, 1.0);
+    c = sum.rgb / sum.a;
   }
-  oColor = vec4(sum / weight, 1.0);
+  if (wide > 0.0) {
+    // Chỉ làm mịn dọc theo vệt nhoè để hết hạt nhiễu mà các vệt vẫn sắc nét theo chiều ngang.
+    vec2 along = vel / px;
+    vec3 soft = texture(uWide, vUv - along * 3.6).rgb + texture(uWide, vUv - along * 1.2).rgb + texture(uWide, vUv + along * 1.2).rgb + texture(uWide, vUv + along * 3.6).rgb;
+    c = mix(c, soft * 0.25, wide);
+  }
+  oColor.rgb = c;
 }
 `;
 
@@ -43,22 +88,19 @@ export const COPY = `${INPUT}
 void main() { oColor = texture(uInput, vUv); }
 `;
 
+/** Bốn lần đọc đặt đúng giữa các điểm ảnh, nhờ bộ lọc của GPU mà lấy trọn ô 4×4. */
 export const BLOOM_DOWN = `${INPUT}
 uniform vec2 uTexel;
 uniform float uThreshold;
+vec3 glow(vec2 offset) {
+  vec3 s = texture(uInput, vUv + offset * uTexel).rgb;
+  if (uThreshold <= 0.0) return s;
+  // Lọc riêng từng ô, nên một điểm chói lẻ loi không làm cả vùng nhấp nháy.
+  s = min(s, vec3(30.0));
+  return s * smoothstep(uThreshold * 0.6, uThreshold * 2.2, max(s.r, max(s.g, s.b)));
+}
 void main() {
-  vec2 t = uTexel;
-  vec3 a = texture(uInput, vUv + t * vec2(-1, -1)).rgb, b = texture(uInput, vUv + t * vec2(1, -1)).rgb;
-  vec3 c = texture(uInput, vUv + t * vec2(-1, 1)).rgb, d = texture(uInput, vUv + t * vec2(1, 1)).rgb;
-  vec3 e = texture(uInput, vUv).rgb;
-  vec3 f = texture(uInput, vUv + t * vec2(-2, 0)).rgb + texture(uInput, vUv + t * vec2(2, 0)).rgb + texture(uInput, vUv + t * vec2(0, -2)).rgb + texture(uInput, vUv + t * vec2(0, 2)).rgb;
-  vec3 s = (a + b + c + d) * 0.155 + e * 0.18 + f * 0.05;
-  if (uThreshold > 0.0) {
-    s = min(s, vec3(30.0));
-    float l = max(s.r, max(s.g, s.b));
-    s *= smoothstep(uThreshold * 0.6, uThreshold * 2.2, l);
-  }
-  oColor = vec4(s, 1.0);
+  oColor = vec4((glow(vec2(-1, -1)) + glow(vec2(1, -1)) + glow(vec2(-1, 1)) + glow(vec2(1, 1))) * 0.25, 1.0);
 }
 `;
 
@@ -107,6 +149,7 @@ uniform vec3 uShadowTint;
 uniform vec3 uLightTint;
 uniform vec4 uImpact;     // rgb = màu nháy toàn màn hình, w = độ nhiễu khi hư hại
 uniform float uFade;
+uniform float uBloomGain;
 out vec4 oColor;
 vec3 agx(vec3 c) {
   const mat3 inset = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
@@ -133,7 +176,7 @@ void main() {
   }
   vec2 shift = c * r2 * uGrade.y;
   vec3 color = vec3(texture(uInput, uv - shift).r, texture(uInput, uv).g, texture(uInput, uv + shift).b);
-  color += texture(uBloom, uv).rgb * 0.085;
+  color += texture(uBloom, uv).rgb * uBloomGain;
   color += uSunColor.rgb * texture(uRays, uv).r * uGrade.x;
   color *= uFogShape.w;
   color *= 1.0 - uGrade.z * smoothstep(0.10, 0.62, r2);
@@ -149,13 +192,23 @@ void main() {
 }
 `;
 
-/** FXAA rút gọn: làm mịn rìa còn sót lại sau MSAA và sau motion blur. */
+/**
+ * FXAA rút gọn: làm mịn rìa còn sót lại sau MSAA và sau motion blur. Khi cảnh được dựng nhỏ hơn khung vẽ, bước này
+ * cũng phóng hình lên và làm nét lại. Kết quả luôn nằm giữa điểm tối nhất và sáng nhất xung quanh, nên không có viền sáng.
+ */
 export const FXAA = `${INPUT}
 uniform vec2 uTexel;
+uniform float uSharpen;
 void main() {
   vec4 m = texture(uInput, vUv);
-  float nw = texture(uInput, vUv + vec2(-1, -1) * uTexel).a, ne = texture(uInput, vUv + vec2(1, -1) * uTexel).a;
-  float sw = texture(uInput, vUv + vec2(-1, 1) * uTexel).a, se = texture(uInput, vUv + vec2(1, 1) * uTexel).a;
+  vec4 cnw = texture(uInput, vUv + vec2(-1, -1) * uTexel), cne = texture(uInput, vUv + vec2(1, -1) * uTexel);
+  vec4 csw = texture(uInput, vUv + vec2(-1, 1) * uTexel), cse = texture(uInput, vUv + vec2(1, 1) * uTexel);
+  float nw = cnw.a, ne = cne.a, sw = csw.a, se = cse.a;
+  if (uSharpen > 0.0) {
+    vec3 low = min(m.rgb, min(min(cnw.rgb, cne.rgb), min(csw.rgb, cse.rgb)));
+    vec3 high = max(m.rgb, max(max(cnw.rgb, cne.rgb), max(csw.rgb, cse.rgb)));
+    m.rgb = clamp(m.rgb + (m.rgb - (cnw.rgb + cne.rgb + csw.rgb + cse.rgb) * 0.25) * uSharpen, low, high);
+  }
   float lo = min(m.a, min(min(nw, ne), min(sw, se))), hi = max(m.a, max(max(nw, ne), max(sw, se)));
   if (hi - lo < max(0.045, hi * 0.11)) { oColor = vec4(m.rgb, 1.0); return; }
   vec2 dir = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
