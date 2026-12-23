@@ -4,8 +4,6 @@
 export const BACKDROPS = ["none", "blur", "rear", "cockpit", "galaxy", "photo"]         ;
                                                   
 
-export const BACKDROP_NAMES                           = { none: "giữ nguyên", blur: "làm mờ", rear: "cảnh phía sau tàu", cockpit: "buồng lái", galaxy: "dải ngân hà", photo: "ảnh của bạn" };
-
 /** Lựa chọn kế tiếp khi nhấn nút Đổi nền. Chưa có ảnh riêng thì bỏ qua mục đó. */
 export function nextBackdrop(now          , hasPhoto         )           {
   const choices = BACKDROPS.filter((name) => name !== "photo" || hasPhoto);

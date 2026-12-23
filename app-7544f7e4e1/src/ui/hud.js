@@ -1,7 +1,8 @@
 // HUD cuộc đua: nhịp huy chương, chặng đường, thời gian, thông báo và cảnh báo va chạm.
 import { clamp, saturate, smoothstep,           } from "@/engine/math.js";
-import { formatTime, MEDAL_NAMES, MEDAL_TIMES,           } from "@/game/race.js";
+import { formatTime, MEDAL_TIMES,           } from "@/game/race.js";
 import { LOCK_REACH, LOCK_SECONDS } from "@/game/ship.js";
+import { t } from "@/i18n/words.js";
 import { FONT_NUMBER, INK,           Pen } from "@/ui/draw.js";
 import { Course } from "@/world/course.js";
 import { TRACK_LENGTH, ZONES } from "@/world/track.js";
@@ -67,11 +68,11 @@ export class Hud {
     const k = pen.unit;
     const { medal, delta } = race.pace();
     const x = 46 * k;
-    pen.text(`NHỊP ${MEDAL_NAMES[medal]}  ${formatTime(MEDAL_TIMES[medal])}`, x, 44 * k, 15 * k, { italic: true, alpha: 0.95, spacing: 0.7 * k });
+    pen.text(`${t().hud.pace[medal]}  ${formatTime(MEDAL_TIMES[medal])}`, x, 44 * k, 15 * k, { italic: true, alpha: 0.95, spacing: 0.7 * k });
     const started = race.time > 0.5;
     const ink = delta <= 0 ? INK.green : INK.amber;
     pen.text(started ? `${delta <= 0 ? "−" : "+"}${Math.abs(delta).toFixed(2)} s` : "0.00 s", x, 76 * k, 33 * k, { font: FONT_NUMBER, italic: true, weight: 700, ink: started ? ink : INK.ice });
-    pen.text(`HẠNG ${race.position}`, x, 104 * k, 21 * k, { italic: true, weight: 700 });
+    pen.text(t().hud.position(race.position), x, 104 * k, 21 * k, { italic: true, weight: 700 });
     pen.text(`/ ${race.rivals.length + 1}`, x + 72 * k, 104 * k, 15 * k, { italic: true, alpha: 0.65 });
   }
 
@@ -81,10 +82,9 @@ export class Hud {
     const long = Math.min(430 * k, w * 0.36);
     const x0 = w / 2 - long / 2;
     const y = 58 * k;
-    const zone = ZONES[race.zone];
-    pen.text(zone.name, x0, 44 * k, 16.5 * k, { italic: true, weight: 700, spacing: 0.9 * k });
+    pen.text(t().zones[ZONES[race.zone].biome].toUpperCase(), x0, 44 * k, 16.5 * k, { italic: true, weight: 700, spacing: 0.9 * k });
     const left = Math.max(0, TRACK_LENGTH - race.ship.s) / 1000;
-    pen.text(`CÒN ${left.toFixed(1)} KM`, x0 + long, 44 * k, 16.5 * k, { italic: true, align: "right" });
+    pen.text(t().hud.left(left), x0 + long, 44 * k, 16.5 * k, { italic: true, align: "right" });
     pen.stroke(() => {
       c.moveTo(x0, y);
       c.lineTo(x0 + long, y);
@@ -106,9 +106,9 @@ export class Hud {
           drawClock(pen     , race      , best               )       {
     const k = pen.unit;
     const x = pen.width - 46 * k;
-    pen.text("THỜI GIAN", x, 44 * k, 15 * k, { italic: true, align: "right", alpha: 0.95, spacing: 0.7 * k });
+    pen.text(t().hud.time, x, 44 * k, 15 * k, { italic: true, align: "right", alpha: 0.95, spacing: 0.7 * k });
     pen.text(formatTime(race.time), x, 76 * k, 33 * k, { font: FONT_NUMBER, italic: true, weight: 700, align: "right" });
-    if (best !== null) pen.text(`KỶ LỤC ${formatTime(best)}`, x, 101 * k, 14 * k, { italic: true, align: "right", alpha: 0.7 });
+    if (best !== null) pen.text(t().hud.best(formatTime(best)), x, 101 * k, 14 * k, { italic: true, align: "right", alpha: 0.7 });
   }
 
   // ---------------------------------------------------------------- Gắn vào không gian 3D
@@ -191,7 +191,7 @@ export class Hud {
     if (!labelled) return;
     const x = clamp((a.x + b.x) / 2, 120 * k, pen.width - 120 * k);
     const y = clamp(Math.min(a.y, b.y) - 14 * k, 130 * k, pen.height * 0.7);
-    const text = locked ? "ĐÃ KHOÁ KHE" : ready ? "DỰNG CÁNH!" : `KHE HẸP  ${Math.round(distance / 10) * 10} m`;
+    const text = locked ? t().hud.slotLocked : ready ? t().hud.slotReady : t().hud.slotAhead(Math.round(distance / 10) * 10);
     pen.text(text, x, y, (ready || locked ? 24 : 16) * k, { align: "center", italic: true, weight: 700, ink, alpha, spacing: k });
   }
 
@@ -221,7 +221,7 @@ export class Hud {
           c.lineTo(p.x + sx * (size - arm), p.y + sy * size);
         }
       }, INK.red, alpha, 2.6 * pen.unit);
-      pen.text("NGUY HIỂM", p.x, p.y - size - 9 * pen.unit, 14 * pen.unit, { align: "center", ink: INK.red, alpha, spacing: pen.unit });
+      pen.text(t().hud.danger, p.x, p.y - size - 9 * pen.unit, 14 * pen.unit, { align: "center", ink: INK.red, alpha, spacing: pen.unit });
       break;
     }
   }

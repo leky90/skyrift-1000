@@ -1,4 +1,5 @@
 // Ảnh nền riêng của người chơi: thu nhỏ rồi chỉ lưu trong trình duyệt trên máy này.
+import { PlayerError, t } from "@/i18n/words.js";
 
 const PHOTO_KEY = "skyrift.photo";
 const WIDTH = 640;
@@ -18,7 +19,7 @@ export async function savePhoto(file      )                {
   try {
     image = await createImageBitmap(file);
   } catch {
-    throw new Error("Không đọc được file này. Hãy chọn ảnh JPG hoặc PNG.");
+    throw new PlayerError(t().screen.photoUnreadable);
   }
   const canvas = document.createElement("canvas");
   canvas.width = WIDTH;
@@ -29,7 +30,7 @@ export async function savePhoto(file      )                {
   try {
     localStorage.setItem(PHOTO_KEY, canvas.toDataURL("image/jpeg", 0.86));
   } catch {
-    throw new Error("Trình duyệt không cho lưu ảnh. Hãy thử lại ở cửa sổ thường, không ẩn danh.");
+    throw new PlayerError(t().screen.photoNotSaved);
   }
 }
 

@@ -35,6 +35,3 @@ export function bodyCoverage(body                         )           {
   return seen("leftKnee", "rightKnee") && seen("leftAnkle", "rightAnkle") ? "full" : "upper";
 }
 
-const COVERAGE_TEXT                           = { full: "Thấy toàn thân", upper: "Thấy nửa người trên", none: "Chưa thấy rõ thân người" };
-
-export const coverageText = (coverage          )         => COVERAGE_TEXT[coverage];

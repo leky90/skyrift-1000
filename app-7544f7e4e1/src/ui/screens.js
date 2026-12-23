@@ -2,7 +2,8 @@
                                                       
                                              
                                                   
-import {                VIEWPOINT_NAMES,                } from "@/game/settings.js";
+                                                              
+import {                otherLanguage, t } from "@/i18n/words.js";
 
                                                                                                              
 
@@ -24,6 +25,7 @@ import {                VIEWPOINT_NAMES,                } from "@/game/settings.
                        
                             
                          
+                                         
                                                                                                   
                                          
                                        
@@ -65,7 +67,7 @@ export class Screens {
       previous: () => actions.section(-1), next: () => actions.section(1), advance: actions.nextSection,
       slower: () => actions.speed(-1), faster: () => actions.speed(1),
       hands: actions.playHands, keyboard: actions.playKeyboard, resume: actions.resume, restart: actions.restart, home: actions.home,
-      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop, suit: actions.nextSuit, viewpoint: actions.nextViewpoint, fullscreen: actions.fullscreen,
+      camera: actions.toggleCamera, side: actions.swapCamera, backdrop: actions.nextBackdrop, suit: actions.nextSuit, viewpoint: actions.nextViewpoint, fullscreen: actions.fullscreen, language: () => actions.language(otherLanguage(settings.language)),
       settings: () => this.toggleSettings(true), close: () => this.toggleSettings(false),
     };
     for (const button of document.querySelectorAll                   ("button[data-action]")) {
@@ -117,13 +119,13 @@ export class Screens {
   syncViewpoint()       {
     const { viewpoint } = this.settings;
     find                   ("#set-viewpoint").value = viewpoint;
-    for (const button of document.querySelectorAll             ("[data-action=viewpoint]")) button.textContent = `Góc nhìn: ${VIEWPOINT_NAMES[viewpoint]}`;
+    for (const button of document.querySelectorAll             ("[data-action=viewpoint]")) button.textContent = t().screen.viewpoint(t().viewpoints[viewpoint]);
   }
 
   /** Nút toàn màn hình đổi chữ theo trạng thái, và được ẩn khi trình duyệt không hỗ trợ. */
   fullscreen(state                       )       {
     document.body.dataset.fullscreen = state;
-    for (const button of document.querySelectorAll             ("[data-action=fullscreen]")) button.textContent = state === "on" ? "Thoát toàn màn hình" : "Toàn màn hình";
+    for (const button of document.querySelectorAll             ("[data-action=fullscreen]")) button.textContent = state === "on" ? t().screen.leaveFullscreen : t().page.fullscreen;
   }
 
   best(text        )       {
@@ -176,7 +178,7 @@ export class Screens {
       const detail = document.createElement("p");
       row.dataset.passed = String(passed);
       mark.textContent = passed ? "✓" : "✗";
-      mark.setAttribute("aria-label", passed ? "Đạt" : "Chưa đạt");
+      mark.setAttribute("aria-label", passed ? t().practice.passedMark : t().practice.missedMark);
       title.textContent = name;
       detail.textContent = text;
       row.append(mark, title, detail);
@@ -202,6 +204,8 @@ export class Screens {
     range("#set-effects", "effects");
     range("#set-music", "music");
     range("#set-sensitivity", "sensitivity");
+    const language = find                   ("#set-language");
+    language.addEventListener("change", () => actions.language(language.value            ));
     const quality = find                   ("#set-quality");
     quality.value = s.quality;
     quality.addEventListener("change", () => {
@@ -235,7 +239,7 @@ export class Screens {
     const photo = find                  ("#set-photo");
     photo.addEventListener("change", () => {
       const file = photo.files?.[0];
-      if (file) void actions.photo(file).then((problem) => (find("#photo-note").textContent = problem || "Đã dùng ảnh này. Ảnh chỉ lưu trên máy của bạn."));
+      if (file) void actions.photo(file).then((problem) => (find("#photo-note").textContent = problem || t().screen.photoReady));
     });
     const skeleton = find                  ("#set-skeleton");
     skeleton.checked = s.skeleton;

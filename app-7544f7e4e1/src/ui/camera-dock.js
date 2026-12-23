@@ -1,10 +1,11 @@
 // Ô camera nhỏ ở góc màn hình: hình thu nhỏ, khung xương tay vẽ đè lên, nút bật tắt và nút đổi góc.
                                                                          
-import { BODY_BONES, BODY_CONFIDENCE, BODY_JOINTS, coverageText } from "@/camera/body.js";
+import { BODY_BONES, BODY_CONFIDENCE, BODY_JOINTS } from "@/camera/body.js";
                                                      
                                                      
                                                         
 import { BONES } from "@/hands/types.js";
+import { t } from "@/i18n/words.js";
 import { INK,          } from "@/ui/draw.js";
 
 const POINTER_IDLE_MS = 2500;
@@ -62,7 +63,7 @@ export class CameraDock {
     // Màn hình tạm dừng và kết quả dựa vào hai thuộc tính này để chừa chỗ cho ô camera.
     document.body.dataset.camera = this.state === "off" || view === "hidden" ? "off" : "on";
     document.body.dataset.cameraSide = view === "left" ? "left" : "right";
-    this.label.textContent = this.state === "off" ? "Bật camera" : this.state === "error" ? "Thử lại camera" : "Tắt camera";
+    this.label.textContent = this.state === "off" ? t().camera.turnOn : this.state === "error" ? t().camera.retry : t().camera.turnOff;
     this.note.textContent = this.state === "on" ? person.message : message;
   }
 
@@ -108,7 +109,7 @@ export class CameraDock {
         }
       }, hand.fist ? INK.pink : INK.cyan, 0.95, 1.3, 0);
     }
-    if (person) pen.text(coverageText(person.coverage), box.left + 8, box.bottom - 9, 12.5, { ink: person.coverage === "none" ? INK.amber : INK.ice, weight: 600 });
+    if (person) pen.text(t().camera.coverage[person.coverage], box.left + 8, box.bottom - 9, 12.5, { ink: person.coverage === "none" ? INK.amber : INK.ice, weight: 600 });
     c.restore();
   }
 }

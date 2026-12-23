@@ -5,7 +5,6 @@ import { BODY_CONFIDENCE, BODY_JOINTS,                } from "./body.js";
 export const SUITS = ["off", "open", "closed"]         ;
                                           
 
-export const SUIT_NAMES                       = { off: "không mặc", open: "mở kính mũ", closed: "đóng kính mũ" };
 
 export const nextSuit = (now      )       => SUITS[(SUITS.indexOf(now) + 1) % SUITS.length];
 

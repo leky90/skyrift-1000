@@ -21,6 +21,12 @@
                
  
 
+/** Trạng thái bộ nhận diện của máy chủ trên máy Mac, xem server/vision-process.ts. reason chỉ có khi state là "unavailable". */
+                                 
+                                                                   
+                                                        
+ 
+
 export const JOINT = {
   wrist: 0,
   thumbBase: 1, thumbTip: 4,

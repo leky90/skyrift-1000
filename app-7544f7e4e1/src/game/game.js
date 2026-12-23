@@ -1,13 +1,13 @@
 // Điều phối toàn bộ trò chơi: vòng lặp khung hình, chuyển màn hình, lệnh lái, âm thanh và giao diện.
 import { Sound } from "@/audio/sound.js";
-import { BACKDROP_NAMES, nextBackdrop } from "@/camera/backdrops.js";
+import { nextBackdrop } from "@/camera/backdrops.js";
 import { PersonView } from "@/camera/person-view.js";
-import { nextSuit, SUIT_NAMES } from "@/camera/suit.js";
+import { nextSuit } from "@/camera/suit.js";
 import { hasPhoto, savePhoto } from "@/camera/photo.js";
 import { clamp, damp, smoothstep } from "@/engine/math.js";
 import { Keyboard } from "@/game/keyboard.js";
-import { formatTime, MEDAL_NAMES, Race,                } from "@/game/race.js";
-import { loadBest, loadSettings, saveBest, saveSettings,                VIEWPOINT_NAMES } from "@/game/settings.js";
+import { formatTime, Race,                } from "@/game/race.js";
+import { loadBest, loadSettings, saveBest, saveSettings,               } from "@/game/settings.js";
 import { autopilot } from "@/game/autopilot.js";
 import { describeVerdict } from "@/game/coach-text.js";
 import { buildLessons, demonstrate,                            } from "@/game/lessons.js";
@@ -18,6 +18,8 @@ import { Stage } from "@/game/stage.js";
 import { YokeMapper,                } from "@/hands/gestures.js";
 import { HandTracker } from "@/hands/tracker.js";
                                                      
+import { translatePage } from "@/i18n/page.js";
+import {                PlayerError, t } from "@/i18n/words.js";
 import { Renderer } from "@/render/renderer.js";
 import { ResolutionGovernor } from "@/render/resolution.js";
 import { CameraDock } from "@/ui/camera-dock.js";
@@ -45,19 +47,6 @@ const REVIEW_READ_SECONDS = 2.2;
 const HOLD_TO_REPEAT = 1.5;
 /** Tiếng nhắc khi còn chừng này giây tới động tác kế tiếp. */
 const CUE_TICKS = [1, 0.5];
-const ZONE_HINTS                                   = { hands: [
-  "Nghiêng hai tay để rẽ. Nghiêng thật gắt thì tàu dựng cánh.",
-  "Khe hẹp là đường tắt. Dựng cánh để lách qua và được đẩy đi.",
-  "Vạch xanh thì nâng tay để vượt lên. Vạch đỏ thì hạ tay để chui xuống.",
-  "Phanh một bên khi vào cua, rồi nắm nốt tay kia để bật cua.",
-  "Chặng cuối có khe dài nhất. Dựng cánh và giữ vững hai tay.",
-], keyboard: [
-  "Phím mũi tên để lái. Giữ thêm Shift thì tàu dựng cánh.",
-  "Khe hẹp là đường tắt. Giữ Shift để lách qua và được đẩy đi.",
-  "Vạch xanh thì nhấn mũi tên lên để vượt. Vạch đỏ thì nhấn mũi tên xuống.",
-  "Giữ Q hoặc E khi vào cua, rồi nhấn phím cách để bật cua.",
-  "Chặng cuối có khe dài nhất. Giữ Shift cho tới khi ra khỏi khe.",
-] };
 
 export class Game {
   mode       = "loading";
@@ -118,6 +107,8 @@ export class Game {
           appliedQuality = "";
 
   constructor(view                   , hud                   , video                  , dock             ) {
+    // Chọn ngôn ngữ trước tiên, để cả lời báo lỗi khi khởi động cũng đúng ngôn ngữ.
+    translatePage(this.settings.language);
     this.renderer = new Renderer(view, this.settings.quality);
     this.hudCanvas = hud;
     this.pen = new Pen(hud);
@@ -158,13 +149,14 @@ export class Game {
       nextSuit: () => this.changeSuit(),
       nextViewpoint: () => this.changeViewpoint(),
       fullscreen: () => this.fullscreen.toggle(),
+      language: (language) => this.changeLanguage(language),
       photo: async (file) => {
         try {
           await savePhoto(file);
           await this.person.reloadPhoto();
           return "";
         } catch (error) {
-          return error instanceof Error ? error.message : "Không dùng được ảnh này.";
+          return error instanceof PlayerError ? error.message : t().screen.photoFailed;
         }
       },
       change: (s) => this.applySettings(s),
@@ -193,7 +185,7 @@ export class Game {
     const scatter = scatterProps(this.track, this.course);
     this.whooshes = scatter.whooshes;
     await this.renderer.load(this.track, scatter, async (done) => {
-      this.screens.progress(done, done < 0.7 ? "Đang tạc hẻm núi" : done < 0.8 ? "Đang đào đường hầm" : "Đang trồng rừng và thả xác tàu");
+      this.screens.progress(done, done < 0.7 ? t().screen.loadCanyon : done < 0.8 ? t().screen.loadTunnel : t().screen.loadForest);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     this.stage = new Stage(this.renderer, this.track);
@@ -217,8 +209,12 @@ export class Game {
     this.stage.reset(this.race);
     this.hud.reset();
     this.sound?.music.stop();
-    this.screens.best(this.best === null ? "Chưa có kỷ lục nào trên máy này." : `Kỷ lục trên máy này: ${formatTime(this.best)}`);
+    this.describeBest();
     this.screens.show("menu");
+  }
+
+          describeBest()       {
+    this.screens.best(this.best === null ? t().screen.noBest : t().screen.best(formatTime(this.best)));
   }
 
   /** Cuộc bay tự động làm nền cho menu. */
@@ -262,7 +258,7 @@ export class Game {
     if (!practice) return;
     this.screens.practice({
       lesson: practice.lesson.id, title: practice.title, detail: practice.section.detail,
-      speed: `${Math.round(practice.speed * 100)}%`, cruise: practice.speed >= SPEED_MAX ? "Như khi đua thật" : `Khoảng ${Math.round(practice.cruise / 10) * 10} km/h`,
+      speed: `${Math.round(practice.speed * 100)}%`, cruise: practice.speed >= SPEED_MAX ? t().practice.raceSpeed : t().practice.cruise(Math.round(practice.cruise / 10) * 10),
       slowest: practice.speed <= SPEED_MIN, fastest: practice.speed >= SPEED_MAX,
     });
   }
@@ -320,15 +316,16 @@ export class Game {
     this.cursor.reset();
     const { coach, speed } = practice;
     const total = practice.section.cues.length;
-    const percent = (value        )         => `${Math.round(value * 100)}%`;
+    const percent = (value        )         => Math.round(value * 100);
+    const words = t().practice;
     const advice =
-      coach.passed === total ? (speed < SPEED_MAX ? `Hãy thử tăng tốc độ lên ${percent(speed + 0.1)}.` : "Bạn đã làm được ở đúng tốc độ đua thật.")
-      : practice.tooFast && speed > SPEED_MIN ? `Nếu chưa kịp ra tay, hãy giảm tốc độ xuống ${percent(speed - 0.1)}.` : "Hãy xem chỗ sai bên dưới rồi tập lại.";
+      coach.passed === total ? (speed < SPEED_MAX ? words.tryFaster(percent(speed + 0.1)) : words.mastered)
+      : practice.tooFast && speed > SPEED_MIN ? words.trySlower(percent(speed - 0.1)) : words.tryAgain;
     this.describePractice();
     this.screens.review({
-      title: coach.passed === total ? "Đúng cả đoạn" : `Đúng ${coach.passed} / ${total} động tác`,
-      where: `${practice.lesson.name}, ${practice.title.toLocaleLowerCase("vi")}, lượt ${practice.attempts}`,
-      note: `${advice}${practice.attempts > 1 ? ` Lượt tốt nhất ở đoạn này đúng ${practice.best} / ${total}.` : ""}`,
+      title: coach.passed === total ? words.allPassed : words.passed(coach.passed, total),
+      where: words.where(practice.lesson.name, practice.title.toLowerCase(), practice.attempts),
+      note: practice.attempts > 1 ? `${advice} ${words.bestRun(practice.best, total)}` : advice,
       rows: coach.verdicts.map((verdict) => ({ passed: verdict.grade !== "miss", name: verdict.cue.label, text: describeVerdict(verdict, this.pilot) })),
     });
     this.screens.show("review");
@@ -344,9 +341,9 @@ export class Game {
 
           describeTracker()       {
     const { status, message } = this.tracker;
-    if (status === "off") this.screens.hands("Camera đang tắt", "Bật camera để lái bằng hai tay, hoặc chơi bằng bàn phím.", true);
-    else if (status === "error") this.screens.hands("Chưa dùng được điều khiển bằng tay", message, true);
-    else if (status !== "running") this.screens.hands("Đang khởi động", message, false);
+    if (status === "off") this.screens.hands(t().camera.off, t().camera.offDetail, true);
+    else if (status === "error") this.screens.hands(t().camera.unavailable, message, true);
+    else if (status !== "running") this.screens.hands(t().camera.starting, message, false);
   }
 
   /** Phản ứng khi camera đổi trạng thái, ở bất kỳ màn hình nào. */
@@ -360,10 +357,10 @@ export class Game {
       // Hộp thoại xin quyền che màn hình, nên dừng cuộc đua nếu người chơi chưa kịp trả lời.
       this.permissionTimer = window.setTimeout(() => this.pause(), 500);
     }
-    if (status === "running" && this.awaitingHands) this.hud.notice("GIƠ HAI TAY NGANG NHAU ĐỂ LÁI", INK.cyan, 3);
+    if (status === "running" && this.awaitingHands) this.hud.notice(t().notice.showHands, INK.cyan, 3);
     if (status === "error") {
       this.awaitingHands = false;
-      if (this.mode === "race") this.hud.notice("KHÔNG DÙNG ĐƯỢC CAMERA, LÁI BẰNG BÀN PHÍM", INK.amber, 3);
+      if (this.mode === "race") this.hud.notice(t().notice.cameraFailed, INK.amber, 3);
       this.pilot = "keyboard";
     }
   }
@@ -375,7 +372,7 @@ export class Game {
       this.awaitingHands = false;
       this.pilot = "keyboard";
       this.tracker.stop();
-      this.hud.notice("ĐÃ TẮT CAMERA, LÁI BẰNG BÀN PHÍM", INK.ice, 2.4);
+      this.hud.notice(t().notice.cameraOff, INK.ice, 2.4);
       return;
     }
     this.awaitingHands = this.mode === "race" || this.mode === "paused" || this.mode === "results" || this.mode === "review";
@@ -391,7 +388,7 @@ export class Game {
     this.awaitingHands = false;
     this.pilot = "hands";
     this.lostHands = 0;
-    this.hud.notice("ĐÃ CHUYỂN SANG LÁI BẰNG HAI TAY", INK.green, 2);
+    this.hud.notice(t().notice.handsTakeOver, INK.green, 2);
   }
 
   startRace(pilot       )       {
@@ -411,7 +408,7 @@ export class Game {
     this.cueSeconds = Infinity;
     this.cueNow = null;
     if (!this.practice) {
-      this.hud.announce("SẴN SÀNG", ZONE_HINTS[pilot][0]);
+      this.hud.announce(t().notice.ready, t().hints[pilot][ZONES[0].biome]);
       this.hud.countdown("3");
     }
     this.nextWhoosh = 0;
@@ -444,24 +441,25 @@ export class Game {
     this.mode = "results";
     this.cursor.reset();
     const medal = race.medal();
+    const words = t().results;
     const record = this.best === null || race.time < this.best;
     if (record) {
       this.best = race.time;
       saveBest(race.time);
     }
     this.screens.results({
-      title: medal ? `Huy chương ${MEDAL_NAMES[medal].toLowerCase()}` : "Đã về đích",
+      title: words.title[medal ?? "none"],
       medal: medal ?? "none",
       time: formatTime(race.time),
-      note: record ? "Đây là kỷ lục mới trên máy này." : `Kỷ lục của bạn là ${formatTime(this.best )}.`,
+      note: record ? words.record : words.best(formatTime(this.best )),
       rows: [
-        ["Thứ hạng", `${race.position} / ${race.rivals.length + 1}`],
-        ["Tốc độ cao nhất", `${Math.round(race.stats.topSpeed)} km/h`],
-        ["Lướt sát vật cản", `${race.stats.nearMisses} lần`],
-        ["Khe hẹp đã lách", `${race.stats.threads} / ${this.course.slots.length}`],
-        ["Cú bật cua", `${race.stats.slingshots} lần`],
-        ["Vòng tăng lực", `${race.stats.rings} / ${this.course.rings.length}`],
-        ["Va chạm", `${race.stats.hits} lần`],
+        [words.position, `${race.position} / ${race.rivals.length + 1}`],
+        [words.topSpeed, `${Math.round(race.stats.topSpeed)} km/h`],
+        [words.nearMisses, words.times(race.stats.nearMisses)],
+        [words.threads, `${race.stats.threads} / ${this.course.slots.length}`],
+        [words.slingshots, words.times(race.stats.slingshots)],
+        [words.rings, `${race.stats.rings} / ${this.course.rings.length}`],
+        [words.hits, words.times(race.stats.hits)],
       ],
     });
     this.screens.show("results");
@@ -485,7 +483,7 @@ export class Game {
     else if (this.practice && (code === "Minus" || code === "NumpadSubtract")) this.changeSpeed(-1);
     else if (this.practice && (code === "Equal" || code === "NumpadAdd")) this.changeSpeed(1);
     else if (this.practice && (code === "BracketLeft" || code === "BracketRight")) this.moveSection(code === "BracketLeft" ? -1 : 1);
-    else if (code === "KeyC" && this.pilot === "hands" && this.mode === "race" && this.mapper.calibrate()) this.hud.notice("ĐÃ ĐẶT LẠI TƯ THẾ TAY", INK.cyan);
+    else if (code === "KeyC" && this.pilot === "hands" && this.mode === "race" && this.mapper.calibrate()) this.hud.notice(t().notice.recentered, INK.cyan);
   }
 
           applySettings(settings          , initial = false)       {
@@ -510,7 +508,7 @@ export class Game {
     this.settings.suit = nextSuit(this.settings.suit);
     this.applySettings(this.settings);
     this.screens.syncCamera();
-    this.hud.notice(`ĐỒ PHI CÔNG: ${SUIT_NAMES[this.settings.suit].toLocaleUpperCase("vi")}`, INK.ice);
+    this.hud.notice(t().notice.suit(t().suits[this.settings.suit].toUpperCase()), INK.ice);
   }
 
   /** Đổi giữa nhìn từ phía sau tàu và ngồi trong buồng lái, kể cả khi đang đua. */
@@ -518,14 +516,25 @@ export class Game {
     this.settings.viewpoint = this.settings.viewpoint === "chase" ? "cockpit" : "chase";
     this.applySettings(this.settings);
     this.screens.syncViewpoint();
-    this.hud.notice(`GÓC NHÌN: ${VIEWPOINT_NAMES[this.settings.viewpoint].toLocaleUpperCase("vi")}`, INK.ice);
+    this.hud.notice(t().notice.viewpoint(t().viewpoints[this.settings.viewpoint].toUpperCase()), INK.ice);
   }
 
           changeBackdrop()       {
     this.settings.backdrop = nextBackdrop(this.settings.backdrop, hasPhoto());
     this.applySettings(this.settings);
     this.screens.syncCamera();
-    this.hud.notice(`NỀN CAMERA: ${BACKDROP_NAMES[this.settings.backdrop].toLocaleUpperCase("vi")}`, INK.ice);
+    this.hud.notice(t().notice.backdrop(t().backdrops[this.settings.backdrop].toUpperCase()), INK.ice);
+  }
+
+  /** Đổi ngôn ngữ ngay trên trang. Chữ trên HUD được đọc lại ở mỗi khung hình nên chỉ cần viết lại phần của trang. */
+          changeLanguage(language          )       {
+    this.settings.language = language;
+    translatePage(language);
+    this.applySettings(this.settings);
+    this.describeBest();
+    this.describePractice();
+    this.screens.syncViewpoint();
+    this.screens.fullscreen(this.fullscreen.state);
   }
 
   /** Trình duyệt chỉ cho phát tiếng sau khi người chơi bấm hoặc nhấn phím. */
@@ -622,7 +631,7 @@ export class Game {
     const lost = yoke.hands === 0;
     this.lostHands = lost ? this.lostHands + dt : 0;
     if (this.lostHands > 0.35) {
-      if (this.mode === "race" && this.race.phase === "racing" && Math.floor(this.lostHands / 1.4) !== Math.floor((this.lostHands - dt) / 1.4)) this.hud.notice("ĐƯA HAI TAY VÀO KHUNG HÌNH", INK.amber, 1.4);
+      if (this.mode === "race" && this.race.phase === "racing" && Math.floor(this.lostHands / 1.4) !== Math.floor((this.lostHands - dt) / 1.4)) this.hud.notice(t().notice.findHands, INK.amber, 1.4);
       return { ...NEUTRAL, assist: 1 };
     }
     return { steer: yoke.steer, lift: yoke.lift, knife: yoke.knife, boost: yoke.boost, airbrake: yoke.airbrake, assist: base };
@@ -648,50 +657,52 @@ export class Game {
         sound?.count(false);
         break;
       case "go":
-        hud.countdown("BAY!");
+        hud.countdown(t().notice.go);
         sound?.count(true);
         break;
-      case "zone":
+      case "zone": {
         if (this.practice) break;
-        hud.announce(ZONES[event.index].name, ZONE_HINTS[this.pilot][event.index]);
+        const { biome } = ZONES[event.index];
+        hud.announce(t().zones[biome].toUpperCase(), t().hints[this.pilot][biome]);
         sound?.zone();
         break;
+      }
       case "nearMiss":
-        hud.notice("LƯỚT SÁT  +15%", INK.pink);
+        hud.notice(t().notice.nearMiss, INK.pink);
         sound?.nearMiss(Math.sign(event.obstacle.u - race.ship.u) || 1);
         break;
       case "lock":
         sound?.slotLock();
         break;
       case "thread":
-        hud.notice("LÁCH KHE  +30%", INK.amber, 1.8);
+        hud.notice(t().notice.thread, INK.amber, 1.8);
         sound?.thread();
         break;
       case "slingshot":
-        hud.notice(event.power > 0.95 ? "BẬT CUA HẾT CỠ" : "BẬT CUA", INK.pink);
+        hud.notice(event.power > 0.95 ? t().notice.slingshotFull : t().notice.slingshot, INK.pink);
         sound?.slingshot(event.power);
         break;
       case "ring":
-        hud.notice("VÒNG TĂNG LỰC  +22%", INK.cyan);
+        hud.notice(t().notice.ring, INK.cyan);
         sound?.ring();
         break;
       case "hit":
-        hud.notice(this.practice ? "VA CHẠM" : `VA CHẠM  −${Math.round(event.damage * 100)}% VỎ TÀU`, INK.red);
+        hud.notice(this.practice ? t().notice.bump : t().notice.hit(Math.round(event.damage * 100)), INK.red);
         sound?.hit();
         break;
       case "scrape":
         this.scraping = 0.12;
         break;
       case "destroyed":
-        hud.notice("TÀU VỠ, ĐANG DỰNG LẠI", INK.red, 1.9);
+        hud.notice(t().notice.destroyed, INK.red, 1.9);
         sound?.explosion();
         break;
       case "overtake":
-        hud.notice(event.gained ? `VƯỢT LÊN HẠNG ${event.position}` : `TỤT XUỐNG HẠNG ${event.position}`, event.gained ? INK.green : INK.amber);
+        hud.notice(event.gained ? t().notice.gained(event.position) : t().notice.lost(event.position), event.gained ? INK.green : INK.amber);
         sound?.overtake(event.gained);
         break;
       case "finish":
-        hud.announce("VỀ ĐÍCH", formatTime(race.time));
+        hud.announce(t().notice.finish, formatTime(race.time));
         sound?.finish();
         break;
     }
@@ -706,7 +717,7 @@ export class Game {
     const zigzag = ZIGZAGS[this.nextZigzag];
     if (this.practice || !zigzag || this.race.ship.s < zigzag.start - 420) return;
     this.nextZigzag += 1;
-    if (this.race.ship.s < zigzag.start) this.hud.notice(this.pilot === "hands" ? "ZIC ZẮC: NẮM TAY PHÍA TRONG CUA ĐỂ ÔM CUA" : "ZIC ZẮC: GIỮ Q HOẶC E VỀ PHÍA TRONG CUA", INK.amber, 2.6);
+    if (this.race.ship.s < zigzag.start) this.hud.notice(this.pilot === "hands" ? t().notice.zigzagHands : t().notice.zigzagKeys, INK.amber, 2.6);
   }
 
           playSounds(dt        )       {
@@ -784,7 +795,7 @@ export class Game {
     const x = pen.width * 0.78;
     const y = pen.height * 0.8;
     this.drawHold(x, y);
-    pen.text("GIỮ HAI TAY XOÈ NGANG NHAU ĐỂ TẬP LẠI", x, y + 76 * k, 17 * k, { align: "center", weight: 600, spacing: 0.7 * k });
+    pen.text(t().practice.holdToRepeat, x, y + 76 * k, 17 * k, { align: "center", weight: 600, spacing: 0.7 * k });
     if (this.hold >= 1 && this.mapper.calibrate()) this.startRace("hands");
   }
 
@@ -805,8 +816,9 @@ export class Game {
     const before = this.hold;
     this.hold = clamp(this.hold + (ready ? dt / HOLD_TO_START : -dt * 1.6), 0, 1);
     if (ready && Math.floor(this.hold * 8) !== Math.floor(before * 8)) this.sound?.lock(this.hold);
-    const text = yoke.hands === 0 ? "Đưa hai bàn tay vào khung hình" : yoke.hands === 1 ? "Đưa thêm một tay nữa" : left.fist || right.fist ? "Xoè cả hai bàn tay" : ready ? "Giữ yên" : "Đưa hai tay ngang nhau, cách xa bằng vai";
-    this.screens.hands(text, "Tư thế này sẽ là vị trí bay thẳng. Đang nhận diện ngay trên máy của bạn.", false);
+    const { camera: words } = t();
+    const text = yoke.hands === 0 ? words.placeHands : yoke.hands === 1 ? words.placeOther : left.fist || right.fist ? words.openHands : ready ? words.holdStill : words.levelHands;
+    this.screens.hands(text, words.calibration, false);
     this.drawHold(pen.width / 2, pen.height * 0.68);
     if (this.hold >= 1 && this.mapper.calibrate()) this.startRace("hands");
   }

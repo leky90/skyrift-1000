@@ -1,5 +1,6 @@
 // Các bài luyện tập: cắt đường đua thật thành từng đoạn và tính trước chỗ phải nghiêng, phanh hay xoay 90°.
 import {                    CRUISE_SPEED } from "@/game/ship.js";
+import { t } from "@/i18n/words.js";
                                                       
 import { STEP,                          ZIGZAGS, ZONES, zoneIndexAt } from "@/world/track.js";
 
@@ -13,22 +14,22 @@ import { STEP,                          ZIGZAGS, ZONES, zoneIndexAt } from "@/wo
                
              
                                                        
-                
+                         
               
                                                           
                      
  
 
                           
-                 
+                          
                        
  
 
                          
                
-               
+                        
                                                        
-               
+                        
                                
  
 
@@ -44,12 +45,7 @@ const KNIFE_SECONDS = 0.9;
 const SLOT_EXIT = 12;
 const DEMO_TILT = 0.6;
 
-const sideName = (side        )         => (side < 0 ? "trái" : "phải");
-
-/** "HẺM ĐỎ" thành "Hẻm Đỏ". */
-function zoneTitle(s        )         {
-  return ZONES[zoneIndexAt(s)].name.toLocaleLowerCase("vi").replace(/(^|\s)(\p{L})/gu, (_, gap        , letter        ) => gap + letter.toLocaleUpperCase("vi"));
-}
+const zoneTitle = (s        )         => t().zones[ZONES[zoneIndexAt(s)].biome];
 
 function bendsIn(track       , zigzag        )                                                    {
   const bends                                                    = [];
@@ -66,29 +62,27 @@ function bendsIn(track       , zigzag        )                                  
   return bends;
 }
 
+// Tên gọi viết dưới dạng get để luôn theo ngôn ngữ đang chọn, vì các bài chỉ được dựng một lần lúc mở game.
 export function buildLessons(track       , course        )           {
   const bendSections = (kind                  )            =>
     ZIGZAGS.map((zigzag) => {
-      const cues = bendsIn(track, zigzag).map(({ side, from, to }, i)      => ({ kind, side, from, to, label: `Khúc ${i + 1}, cua ${sideName(side)}` }));
-      return { detail: `${zoneTitle(zigzag.start)}, ${cues.length} khúc cua`, cues };
+      const cues = bendsIn(track, zigzag).map(({ side, from, to }, i)      => ({ kind, side, from, to, get label() { return t().lessons.bend(i + 1, side); } }));
+      return { cues, get detail() { return t().lessons.bends(zoneTitle(zigzag.start), cues.length); } };
     });
   const slotSections = course.slots.map((slot)          => {
     const side = slot.u < slot.lane ? -1 : 1;
     const mouth = slot.s - slot.halfS;
     const turn = mouth - KNIFE_SECONDS * CRUISE_SPEED;
     return {
-      detail: `${zoneTitle(slot.s)}, khe dài ${Math.round(slot.halfS * 2)} m bên ${sideName(side)}`,
+      get detail() { return t().lessons.slot(zoneTitle(slot.s), Math.round(slot.halfS * 2), side); },
       cues: [
-        { kind: "tilt", side, from: mouth - APPROACH_SECONDS * CRUISE_SPEED, to: turn, label: `Nghiêng ${sideName(side)} để dạt tới khe`, approach: true },
-        { kind: "knife", side, from: turn, to: slot.s + slot.halfS + SLOT_EXIT, label: `Xoay 90° sang ${sideName(side)} để lách khe`, slot },
+        { kind: "tilt", side, from: mouth - APPROACH_SECONDS * CRUISE_SPEED, to: turn, approach: true, get label() { return t().lessons.approach(side); } },
+        { kind: "knife", side, from: turn, to: slot.s + slot.halfS + SLOT_EXIT, slot, get label() { return t().lessons.knife(side); } },
       ],
     };
   });
-  return [
-    { id: "zigzag", name: "Bo cua zic zắc", unit: "Đoạn", sections: bendSections("tilt") },
-    { id: "brake", name: "Phanh từng bên", unit: "Đoạn", sections: bendSections("brake") },
-    { id: "knife", name: "Xoay 90° lách khe", unit: "Khe", sections: slotSections },
-  ];
+  const lesson = (id          , sections           )         => ({ id, sections, get name() { return t().lessons.names[id]; }, get unit() { return t().lessons.units[id]; } });
+  return [lesson("zigzag", bendSections("tilt")), lesson("brake", bendSections("brake")), lesson("knife", slotSections)];
 }
 
 export const cueAt = (cues                , s        )             => cues.find((cue) => s >= cue.from && s < cue.to) ?? null;

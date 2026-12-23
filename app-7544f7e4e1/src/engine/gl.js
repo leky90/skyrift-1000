@@ -1,11 +1,12 @@
 // Lớp mỏng bọc quanh WebGL2: tạo ngữ cảnh, chương trình shader, texture và framebuffer.
+import { PlayerError, t } from "@/i18n/words.js";
 
                                         
 
 export function createContext(canvas                   )     {
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "high-performance" });
-  if (!gl) throw new Error("Trình duyệt này không hỗ trợ WebGL2.");
-  if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("Card đồ hoạ không hỗ trợ vẽ HDR (EXT_color_buffer_float).");
+  if (!gl) throw new PlayerError(t().screen.noWebGl);
+  if (!gl.getExtension("EXT_color_buffer_float")) throw new PlayerError(t().screen.noHdr);
   gl.getExtension("OES_texture_float_linear");
   return gl;
 }

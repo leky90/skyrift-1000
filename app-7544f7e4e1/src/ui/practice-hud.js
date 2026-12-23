@@ -6,6 +6,7 @@ import { cueInstruction, cueTitle, describeVerdict, liveAdvice } from "@/game/co
                                                    
                                            
                                                                                   
+import { t } from "@/i18n/words.js";
 import { FONT_NUMBER, INK,                    } from "@/ui/draw.js";
 import { drawHandGlyph } from "@/ui/hand-glyph.js";
                                              
@@ -24,9 +25,11 @@ const GRACE_SECONDS = 0.22;
 const FEEDBACK_SECONDS = 2.6;
 const COUNTDOWN_SECONDS = 3;
 
-const GRIP_TEXT                       = { open: "XOÈ", half: "NỬA NẮM", fist: "NẮM" };
 const GRIP_CLOSE                       = { open: 0, half: 0.55, fist: 1 };
-const raiseText = (raise       )         => (raise === 0 ? "NGANG" : `${Math.abs(raise) === 2 ? "THẬT " : ""}${raise > 0 ? "CAO" : "THẤP"}`);
+const raiseText = (raise       )         => {
+  const { level, high, low, veryHigh, veryLow } = t().practice;
+  return raise === 0 ? level : raise > 0 ? (raise === 2 ? veryHigh : high) : raise === -2 ? veryLow : low;
+};
 
 export class PracticeHud {
           feedback                                           = null;
@@ -63,13 +66,13 @@ export class PracticeHud {
           drawHeader(pen     , { practice }              )       {
     const k = pen.unit;
     const x = 46 * k;
-    pen.text(practice.lesson.name.toLocaleUpperCase("vi"), x, 44 * k, 17 * k, { italic: true, weight: 700, spacing: 0.7 * k });
-    pen.text(practice.title.toLocaleUpperCase("vi"), x, 76 * k, 30 * k, { italic: true, weight: 700 });
-    pen.text("R TẬP LẠI   [ ] ĐỔI ĐOẠN   − + TỐC ĐỘ", x, 101 * k, 13.5 * k, { alpha: 0.85, spacing: 0.4 * k });
+    pen.text(practice.lesson.name.toUpperCase(), x, 44 * k, 17 * k, { italic: true, weight: 700, spacing: 0.7 * k });
+    pen.text(practice.title.toUpperCase(), x, 76 * k, 30 * k, { italic: true, weight: 700 });
+    pen.text(t().practice.keys, x, 101 * k, 13.5 * k, { alpha: 0.85, spacing: 0.4 * k });
     const right = pen.width - 46 * k;
-    pen.text(`LƯỢT ${practice.attempts}`, right, 44 * k, 17 * k, { italic: true, weight: 700, align: "right", spacing: 0.7 * k });
+    pen.text(t().practice.run(practice.attempts), right, 44 * k, 17 * k, { italic: true, weight: 700, align: "right", spacing: 0.7 * k });
     pen.text(`${Math.round(practice.speed * 100)}%`, right, 76 * k, 33 * k, { font: FONT_NUMBER, italic: true, weight: 700, align: "right", ink: INK.cyan });
-    pen.text(`TỐC ĐỘ TẬP, ${Math.round(practice.cruise)} KM/H`, right, 101 * k, 13.5 * k, { align: "right", alpha: 0.85, spacing: 0.4 * k });
+    pen.text(t().practice.speed(Math.round(practice.cruise)), right, 101 * k, 13.5 * k, { align: "right", alpha: 0.85, spacing: 0.4 * k });
   }
 
   /** Thanh ngang thể hiện cả đoạn: mỗi động tác là một khối, tô xanh khi đạt và đỏ khi sai. */
@@ -115,21 +118,17 @@ export class PracticeHud {
       const ink = fault === null ? INK.green : wrong ? INK.red : INK.amber;
       pen.text(cueTitle(active), x, top + 40 * k, 50 * k, { align: "center", italic: true, weight: 800, ink, spacing: 1.4 * k });
       this.drawBar(pen, x, top + 54 * k, 1 - saturate(coach.progress), ink);
-      pen.text(fault === null ? "ĐÚNG RỒI, GIỮ NGUYÊN" : wrong ? liveAdvice(fault, active, pilot) : cueInstruction(active, pilot), x, top + 88 * k, 23 * k, { align: "center", italic: true, weight: 700, ink, spacing: 0.9 * k });
-      if (next) pen.text(`TIẾP THEO: ${cueTitle(next)} SAU ${this.seconds(coach.secondsTo(next))}`, x, top + 114 * k, 17 * k, { align: "center", alpha: 0.95, spacing: 0.7 * k });
+      pen.text(fault === null ? t().practice.holdIt : wrong ? liveAdvice(fault, active, pilot) : cueInstruction(active, pilot), x, top + 88 * k, 23 * k, { align: "center", italic: true, weight: 700, ink, spacing: 0.9 * k });
+      if (next) pen.text(t().practice.next(cueTitle(next), coach.secondsTo(next)), x, top + 114 * k, 17 * k, { align: "center", alpha: 0.95, spacing: 0.7 * k });
     } else if (next) {
       const left = coach.secondsTo(next);
       const near = left < 1;
-      pen.text(`${cueTitle(next)} SAU ${this.seconds(left)}`, x, top + 40 * k, (near ? 46 : 40) * k, { align: "center", italic: true, weight: 800, ink: near ? INK.amber : INK.ice, spacing: 1.2 * k });
+      pen.text(t().practice.soon(cueTitle(next), left), x, top + 40 * k, (near ? 46 : 40) * k, { align: "center", italic: true, weight: 800, ink: near ? INK.amber : INK.ice, spacing: 1.2 * k });
       this.drawBar(pen, x, top + 54 * k, saturate(left / COUNTDOWN_SECONDS), near ? INK.amber : INK.cyan);
       pen.text(cueInstruction(next, pilot), x, top + 88 * k, 21 * k, { align: "center", weight: 600, spacing: 0.8 * k });
-      if (!practice.inControl(race.ship)) pen.text("MÁY ĐANG ĐƯA TÀU VÀO ĐOẠN TẬP", x, top + 114 * k, 16 * k, { align: "center", alpha: 0.85, spacing: 0.7 * k });
-    } else pen.text("HẾT ĐOẠN", x, top + 40 * k, 40 * k, { align: "center", italic: true, weight: 800 });
+      if (!practice.inControl(race.ship)) pen.text(t().practice.runIn, x, top + 114 * k, 16 * k, { align: "center", alpha: 0.85, spacing: 0.7 * k });
+    } else pen.text(t().practice.sectionOver, x, top + 40 * k, 40 * k, { align: "center", italic: true, weight: 800 });
     this.drawFeedback(pen, x, top + 150 * k, pilot);
-  }
-
-          seconds(value        )         {
-    return `${value.toFixed(1).replace(".", ",")} GIÂY`;
   }
 
   /** Thanh co dần về giữa: hết thanh là lúc phải ra tay, hoặc lúc được thả tay. */
@@ -163,6 +162,7 @@ export class PracticeHud {
           drawHandPanel(pen     , view              , side        , dt        )       {
     const { practice, reading, pilot } = view;
     const { coach } = practice;
+    const { practice: words } = t();
     const { c } = pen;
     const k = pen.unit;
     const cue = coach.active ?? (coach.next && coach.secondsTo(coach.next) < COUNTDOWN_SECONDS ? coach.next : null);
@@ -182,8 +182,8 @@ export class PracticeHud {
     c.fillStyle = "rgba(5, 18, 28, 0.78)";
     c.fillRect(x, y, w, h);
     pen.stroke(() => c.rect(x, y, w, h), frame, judging ? 0.95 : 0.55, (judging ? 2.4 : 1.2) * k, judging ? 0.8 : 0);
-    pen.text(side < 0 ? "TAY TRÁI" : "TAY PHẢI", x + 12 * k, y + 21 * k, 16 * k, { italic: true, weight: 700, spacing: 0.8 * k });
-    const status = !hand.seen ? "KHÔNG THẤY TAY" : matched ? "KHỚP" : judging ? "CHƯA KHỚP" : "SẮP TỚI";
+    pen.text(words.hand(side), x + 12 * k, y + 21 * k, 16 * k, { italic: true, weight: 700, spacing: 0.8 * k });
+    const status = !hand.seen ? words.handLost : matched ? words.match : judging ? words.mismatch : words.upcoming;
     pen.text(status, x + w - 12 * k, y + 21 * k, 15 * k, { align: "right", weight: 700, ink: frame, spacing: 0.6 * k });
     pen.stroke(() => {
       c.moveTo(x + w / 2, y + 32 * k);
@@ -191,15 +191,16 @@ export class PracticeHud {
     }, INK.ice, 0.25, 1 * k, 0);
 
     const slot = side < 0 ? 0 : 2;
-    this.drawColumn(pen, x + w * 0.25, y, side, "CẦN LÀM", { close: target.fist ? 1 : 0, raise: target.raise, ink: INK.ice, alpha: 1, label: this.targetLabel(target, cue, pilot, side), detail: raiseText(target.raise) }, slot, dt);
-    this.drawColumn(pen, x + w * 0.75, y, side, pilot === "hands" ? "ĐANG THẤY" : "ĐANG NHẤN", {
-      close: GRIP_CLOSE[hand.grip], raise: hand.raise, ink: hand.seen ? frame : INK.red, alpha: hand.seen ? 1 : 0.28, label: hand.seen ? GRIP_TEXT[hand.grip] : "KHÔNG THẤY", detail: hand.seen ? raiseText(hand.raise) : "",
+    this.drawColumn(pen, x + w * 0.25, y, side, words.wanted, { close: target.fist ? 1 : 0, raise: target.raise, ink: INK.ice, alpha: 1, label: this.targetLabel(target, cue, pilot, side), detail: raiseText(target.raise) }, slot, dt);
+    this.drawColumn(pen, x + w * 0.75, y, side, pilot === "hands" ? words.seen : words.pressed, {
+      close: GRIP_CLOSE[hand.grip], raise: hand.raise, ink: hand.seen ? frame : INK.red, alpha: hand.seen ? 1 : 0.28, label: hand.seen ? words.grips[hand.grip] : words.unseen, detail: hand.seen ? raiseText(hand.raise) : "",
     }, slot + 1, dt);
   }
 
           targetLabel(target            , cue            , pilot       , side        )         {
-    if (pilot === "keyboard" && target.fist && cue) return side < 0 ? "NẮM (PHÍM Q)" : "NẮM (PHÍM E)";
-    return target.fist ? "NẮM" : "XOÈ";
+    const { fistKey, grips } = t().practice;
+    if (pilot === "keyboard" && target.fist && cue) return fistKey(side);
+    return target.fist ? grips.fist : grips.open;
   }
 
           drawColumn(pen     , x        , y        , side        , title        , hand                                                                                                        , slot        , dt        )       {

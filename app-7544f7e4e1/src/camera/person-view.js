@@ -8,7 +8,8 @@ import { loadPhoto } from "@/camera/photo.js";
                                              
 import { WEB_HANDS } from "@/game/platform.js";
 import { OneEuro } from "@/hands/gestures.js";
-                                              
+                                                              
+import { t } from "@/i18n/words.js";
 
                                 
                      
@@ -35,10 +36,11 @@ export class PersonView {
   body                 = null;
   coverage           = "none";
   state                = "off";
-  message = "";
   rate = 0;
   visionMs = 0;
   onState             = () => {};
+  /** Lời báo trong ô camera, viết thành hàm để đổi theo ngôn ngữ. */
+          say               = () => "";
                    video                  ;
                    screen                             ;
           options                = { backdrop: "none", suit: "off", skeleton: false, visible: false };
@@ -55,6 +57,10 @@ export class PersonView {
   constructor(video                  , canvas                   ) {
     this.video = video;
     this.screen = canvas.getContext("bitmaprenderer") ;
+  }
+
+  get message()         {
+    return this.say();
   }
 
   get active()          {
@@ -94,7 +100,7 @@ export class PersonView {
 
           cover()       {
     this.screen.transferFromImageBitmap(null);
-    if (this.state === "on") this.set("waiting", "");
+    if (this.state === "on") this.set("waiting");
   }
 
           refresh()       {
@@ -103,8 +109,8 @@ export class PersonView {
     if (!needed && this.worker) this.stop();
     if (!this.options.skeleton) this.forget();
     // Vừa chọn che nền thì phải che ngay, không đợi tới khung hình đã tách nền đầu tiên.
-    if (!this.altered) this.set("off", "");
-    else if (this.state === "off") this.set("waiting", needed ? "Đang tách nền" : "");
+    if (!this.altered) this.set("off");
+    else if (this.state === "off") this.set("waiting", needed ? () => t().camera.separating : undefined);
   }
 
           async start()                {
@@ -112,7 +118,7 @@ export class PersonView {
     const worker = WEB_HANDS ? new Worker(new URL("./person-web-worker.js", import.meta.url), { type: "module" }) : new Worker(new URL("./person-worker.js", import.meta.url), { type: "module" });
     this.worker = worker;
     worker.onmessage = (event                            ) => this.receive(event.data);
-    worker.onerror = () => this.fail("Luồng tách nền gặp lỗi.");
+    worker.onerror = () => this.fail(() => t().camera.restartCamera);
     this.busy = false;
     this.ready = false;
     this.failures = 0;
@@ -124,7 +130,8 @@ export class PersonView {
       await this.waitForDetector(run);
       if (run === this.run) this.ready = true;
     } catch (error) {
-      if (run === this.run) this.fail(error instanceof Error ? error.message : "Không khởi động được bộ tách nền.");
+      console.info("Bộ tách nền không khởi động được:", error);
+      if (run === this.run) this.fail(() => t().camera.restartCamera);
     }
   }
 
@@ -147,9 +154,9 @@ export class PersonView {
           async waitForDetector(run        )                {
     const until = performance.now() + WARMUP_LIMIT_MS;
     while (performance.now() < until && run === this.run) {
-      const { state, detail } = (await (await fetch("/api/person/status")).json())                                     ;
+      const { state, reason } = (await (await fetch("/api/person/status")).json())                  ;
       if (state === "ready") return;
-      if (state === "unavailable") throw new Error(detail);
+      if (state === "unavailable") throw new Error(reason);
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
     if (run === this.run) throw new Error("Bộ tách nền khởi động quá lâu.");
@@ -180,14 +187,17 @@ export class PersonView {
       if (result.kind === "ready") this.ready = true;
       else {
         console.info(`Bộ tách nền không khởi động được: ${result.error}`);
-        this.fail("Hãy kiểm tra mạng rồi bật lại camera.");
+        this.fail(() => t().camera.checkNetwork);
       }
       return;
     }
     this.busy = false;
     if ("error" in result) {
       this.failures += 1;
-      if (this.failures > MAX_FAILURES) this.fail(result.error);
+      if (this.failures > MAX_FAILURES) {
+        console.info(`Bộ tách nền ngừng phản hồi: ${result.error}`);
+        this.fail(() => t().camera.restartCamera);
+      }
       return;
     }
     this.failures = 0;
@@ -204,7 +214,7 @@ export class PersonView {
     this.screen.canvas.width = result.picture.width;
     this.screen.canvas.height = result.picture.height;
     this.screen.transferFromImageBitmap(result.picture);
-    this.set("on", "");
+    this.set("on");
   }
 
   /** Làm mượt từng khớp. Khớp bị khuất thì bỏ bộ lọc, để khi hiện lại nó không trượt từ chỗ cũ sang. */
@@ -223,15 +233,15 @@ export class PersonView {
   }
 
   /** Lỗi thì vẫn che nền thật, chỉ báo cho người chơi biết. */
-          fail(message        )       {
+          fail(advice              )       {
     this.stop();
-    if (this.altered) this.set("waiting", `Không tách được nền. ${message}`);
+    if (this.altered) this.set("waiting", () => t().camera.separationFailed(advice()));
   }
 
-          set(state               , message        )       {
-    if (state === this.state && message === this.message) return;
+          set(state               , say               = () => "")       {
+    if (state === this.state && say() === this.message) return;
     this.state = state;
-    this.message = message;
+    this.say = say;
     this.onState();
   }
 }

@@ -7,7 +7,6 @@ import { noise1 } from "@/engine/noise.js";
 
                        
                
-               
                 
               
  
@@ -28,11 +27,11 @@ export const STEP = 2;
 export const START_S = 60;
 
 export const ZONES                  = [
-  { biome: "canyon", name: "HẺM ĐỎ", start: 0, end: 7000 },
-  { biome: "jungle", name: "RỪNG SÔNG MÙ", start: 7000, end: 13400 },
-  { biome: "tunnel", name: "HẦM LÕI TỪ", start: 13400, end: 17400 },
-  { biome: "dusk", name: "BÃI XÁC TÀU", start: 17400, end: 22800 },
-  { biome: "rift", name: "KHE CHẠNG VẠNG", start: 22800, end: TRACK_LENGTH + RUNOUT },
+  { biome: "canyon", start: 0, end: 7000 },
+  { biome: "jungle", start: 7000, end: 13400 },
+  { biome: "tunnel", start: 13400, end: 17400 },
+  { biome: "dusk", start: 17400, end: 22800 },
+  { biome: "rift", start: 22800, end: TRACK_LENGTH + RUNOUT },
 ];
 
 export const TUNNEL = ZONES[2];

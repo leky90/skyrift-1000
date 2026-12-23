@@ -9,7 +9,6 @@ import { START_S,             TRACK_LENGTH, ZONES, zoneIndexAt } from "@/world/t
                                                                      
 
 export const MEDAL_TIMES                        = { gold: 86, silver: 94, bronze: 105 };
-export const MEDAL_NAMES                        = { gold: "VÀNG", silver: "BẠC", bronze: "ĐỒNG" };
 export const COUNTDOWN_SECONDS = 3;
 const FIXED_STEP = 1 / 120;
 
@@ -206,8 +205,4 @@ export function formatTime(seconds        )         {
   const minutes = Math.floor(total / 60);
   const rest = total - minutes * 60;
   return `${String(minutes).padStart(2, "0")}:${rest.toFixed(2).padStart(5, "0")}`;
-}
-
-export function zoneName(index        )         {
-  return ZONES[index]?.name ?? "";
 }

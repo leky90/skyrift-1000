@@ -1,4 +1,5 @@
 import { Game } from "@/game/game.js";
+import { PlayerError, t } from "@/i18n/words.js";
 
 const pick =                        (id        )    => document.getElementById(id)     ;
 
@@ -6,7 +7,7 @@ function fail(error         )       {
   console.error(error);
   const label = pick("progress-label");
   pick("progress").hidden = true;
-  label.textContent = error instanceof Error ? error.message : "Không khởi động được trò chơi.";
+  label.textContent = error instanceof PlayerError ? error.message : t().screen.startFailed;
 }
 
 try {

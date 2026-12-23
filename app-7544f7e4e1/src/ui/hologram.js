@@ -3,6 +3,7 @@ import { clamp, damp, lerp, saturate } from "@/engine/math.js";
 import { SLING_MIN } from "@/game/ship.js";
                                                      
 import { BONES,            } from "@/hands/types.js";
+import { t } from "@/i18n/words.js";
 import { FONT_NUMBER, INK,           Pen } from "@/ui/draw.js";
 import { poseJoint } from "@/ui/hand-glyph.js";
 
@@ -145,7 +146,7 @@ export class Hologram {
     const low = input.hull < 0.3;
     const ink      = low ? INK.red : INK.ice;
     const blink = low ? 0.6 + 0.4 * Math.sin(this.clock * 12) : 1;
-    pen.text("VỎ TÀU", 44 * k, h - 74 * k, 15 * k, { ink: INK.cyan, alpha: 1, spacing: 1.2 * k });
+    pen.text(t().panel.hull, 44 * k, h - 74 * k, 15 * k, { ink: INK.cyan, alpha: 1, spacing: 1.2 * k });
     pen.text(`${Math.round(input.hull * 100)}%`, 238 * k, h - 74 * k, 19 * k, { ink, alpha: blink, align: "right", font: FONT_NUMBER, italic: true });
     const cells = 16;
     for (let i = 0; i < cells; i++) {
@@ -153,7 +154,7 @@ export class Hologram {
       const x = 44 + i * 12.2;
       pen.fill(() => pen.polygon([[(x + 3) * k, h - 64 * k], [(x + 12.4) * k, h - 64 * k], [(x + 9.4) * k, h - 53 * k], [x * k, h - 53 * k]]), on ? ink : INK.ice, on ? 0.92 * blink : 0.14);
     }
-    pen.text(input.assist ? "TRỢ LÁI ĐANG BẬT" : "LÁI HOÀN TOÀN BẰNG TAY", 44 * k, h - 33 * k, 13.5 * k, { ink: INK.ice, alpha: 0.85, spacing: 0.8 * k });
+    pen.text(input.assist ? t().panel.assist : t().panel.manual, 44 * k, h - 33 * k, 13.5 * k, { ink: INK.ice, alpha: 0.85, spacing: 0.8 * k });
   }
 
   /** Thước độ cao đứng cạnh mép trong của cánh trái. */
@@ -191,7 +192,8 @@ export class Hologram {
     pen.fill(() => bar(0, input.energy), ink, 0.95);
     if (input.boosting) pen.fill(() => bar(Math.max(0, input.energy - 0.03), input.energy), INK.ice, 0.95);
     const braking = input.airbrake !== 0;
-    const label = input.boosting ? "ĐANG TĂNG LỰC" : braking ? `PHANH CÁNH ${input.airbrake < 0 ? "TRÁI" : "PHẢI"}` : input.energy <= 0.08 ? "ĐANG NẠP NĂNG LƯỢNG" : input.live ? "NẮM HAI TAY ĐỂ TĂNG LỰC" : "PHÍM CÁCH ĐỂ TĂNG LỰC";
+    const { panel } = t();
+    const label = input.boosting ? panel.boosting : braking ? panel.braking(input.airbrake) : input.energy <= 0.08 ? panel.charging : input.live ? panel.boostHands : panel.boostKeys;
     pen.text(label, x0, h - 33 * k, 14.5 * k, { ink: braking && !input.boosting ? INK.amber : ink, alpha: 0.95, spacing: 0.6 * k });
     pen.text(`${Math.round(input.energy * 100)}%`, right, h - 34 * k, 15 * k, { align: "right", font: FONT_NUMBER, italic: true, alpha: 0.95 });
   }
@@ -234,8 +236,8 @@ export class Hologram {
     const nx = cx + Math.sin(angle) * radius * 1.07;
     const ny = cy + 62 * k - Math.cos(angle) * radius * squash * 1.07;
     pen.fill(() => pen.polygon([[nx, ny + 2 * k], [nx - 6 * k, ny - 10 * k], [nx + 6 * k, ny - 10 * k]]), INK.ice, 0.95);
-    if (input.knife !== 0) pen.text("DỰNG CÁNH", cx, h - 14 * k, 17 * k, { align: "center", ink: INK.amber, italic: true, weight: 700, spacing: 1.2 * k });
-    else pen.text(`${this.steer > 0.02 ? "PHẢI" : this.steer < -0.02 ? "TRÁI" : "THẲNG"} ${Math.abs(Math.round(this.steer * 100))}`, cx, h - 14 * k, 15 * k, { align: "center", alpha: 0.85, spacing: 0.8 * k });
+    if (input.knife !== 0) pen.text(t().panel.knife, cx, h - 14 * k, 17 * k, { align: "center", ink: INK.amber, italic: true, weight: 700, spacing: 1.2 * k });
+    else pen.text(`${Math.abs(this.steer) > 0.02 ? t().panel.steer(this.steer) : t().panel.straight} ${Math.abs(Math.round(this.steer * 100))}`, cx, h - 14 * k, 15 * k, { align: "center", alpha: 0.85, spacing: 0.8 * k });
 
     if (shown < 0.05) return;
     // Trục vô lăng nối hai bàn tay; nghiêng đúng như tay người chơi.
@@ -297,14 +299,14 @@ export class Hologram {
 
   /** Lời nhắc cạnh mỗi bàn tay, đổi theo việc tay kia đang làm để gợi ý cách phối hợp. */
           hint(input               , side        )                                              {
-    const name = side < 0 ? "PHANH TRÁI" : "PHANH PHẢI";
-    if (input.boost) return { text: "TĂNG LỰC", ink: INK.pink, strong: true };
-    if (input.airbrake === side) return { text: name, ink: INK.amber, strong: true };
+    const { panel } = t();
+    if (input.boost) return { text: panel.boost, ink: INK.pink, strong: true };
+    if (input.airbrake === side) return { text: panel.brake(side), ink: INK.amber, strong: true };
     if (input.airbrake === -side) {
-      if (input.charge >= SLING_MIN) return { text: input.live ? "NẮM NGAY ĐỂ BẬT CUA" : "PHÍM CÁCH ĐỂ BẬT CUA", ink: INK.pink, strong: true };
-      return { text: input.live ? "NẮM THÊM ĐỂ TĂNG LỰC" : "PHÍM CÁCH ĐỂ TĂNG LỰC", ink: INK.ice, strong: false };
+      if (input.charge >= SLING_MIN) return { text: input.live ? panel.slingHands : panel.slingKeys, ink: INK.pink, strong: true };
+      return { text: input.live ? panel.addFist : panel.boostKeys, ink: INK.ice, strong: false };
     }
-    return { text: input.live ? `NẮM ĐỂ ${name}` : `PHÍM ${side < 0 ? "Q" : "E"} ĐỂ ${name}`, ink: INK.ice, strong: false };
+    return { text: input.live ? panel.brakeHands(side) : panel.brakeKeys(side), ink: INK.ice, strong: false };
   }
 
           drawHand(pen     , input               , hand           , grip      , side        )       {
